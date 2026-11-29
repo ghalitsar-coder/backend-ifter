@@ -13,6 +13,13 @@ var (
 	ErrLocked        = errors.New("student attendance recap is already locked")
 )
 
+// StudentDailyAttendance is one recorded day of a student inside a period.
+type StudentDailyAttendance struct {
+	Tanggal    string  `json:"tanggal"`
+	Status     string  `json:"status"`
+	Keterangan *string `json:"keterangan"`
+}
+
 type StudentRecap struct {
 	ID             int64     `json:"id"`
 	StudentID      int64     `json:"student_id"`

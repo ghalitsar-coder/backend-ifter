@@ -43,8 +43,12 @@ func Run(ctx context.Context) error {
 	m := metrics.New()
 	m.RegisterDBPool(pool)
 
-	attendanceService := attendance.NewService(attendance.NewPostgresRepository(pool))
 	recapService := recap.NewService(recap.NewPostgresRepository(pool))
+	attendanceService := attendance.NewService(attendance.NewPostgresRepository(pool)).
+		WithRecapRefresher(func(ctx context.Context, schoolID int64, month, year int) error {
+			_, err := recapService.GenerateStudentRecaps(ctx, schoolID, month, year)
+			return err
+		})
 	qrAttendanceService := qrattendance.NewService(qrattendance.NewPostgresRepository(pool))
 	tokens := auth.NewTokenService(cfg.Auth)
 	authRepo := auth.NewPostgresRepository(pool)

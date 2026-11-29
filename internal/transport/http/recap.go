@@ -65,6 +65,31 @@ func (h *recapHandler) ListStudentRecaps(c *gin.Context) {
 	response.JSON(c, http.StatusOK, items)
 }
 
+// ListStudentDailyAttendances returns the per-day attendance of one student for a period.
+func (h *recapHandler) ListStudentDailyAttendances(c *gin.Context) {
+	_, schoolID, ok := recapActor(c)
+	if !ok {
+		return
+	}
+	studentID, idErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if idErr != nil || studentID <= 0 {
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_id", "student id must be a positive integer")
+		return
+	}
+	month, monthErr := strconv.Atoi(c.Query("bulan"))
+	year, yearErr := strconv.Atoi(c.Query("tahun"))
+	if monthErr != nil || yearErr != nil {
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_period", "bulan and tahun are required integers")
+		return
+	}
+	items, err := h.service.ListStudentDailyAttendances(c.Request.Context(), studentID, schoolID, month, year)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, items)
+}
+
 func (h *recapHandler) VerifyStudentRecap(c *gin.Context) {
 	userID, schoolID, ok := recapActor(c)
 	if !ok {

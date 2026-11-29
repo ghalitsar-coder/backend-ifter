@@ -313,3 +313,59 @@ func TestListClassesReturnsRepositoryRows(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestRecordRegeneratesMonthlyRecap(t *testing.T) {
+	var gotSchool int64
+	var gotMonth, gotYear int
+	tanggal := time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC)
+	svc := NewService(&fakeRepository{
+		staffFn: func(context.Context, int64) (int64, error) { return 5, nil },
+		getFn: func(context.Context, int64, int64) (Session, error) {
+			return Session{ID: 1, ClassID: 2, Tanggal: Date(tanggal)}, nil
+		},
+		canFn:    func(context.Context, int64, int64, int64, *int64) (bool, error) { return true, nil },
+		countFn:  func(context.Context, int64, []int64) (int64, error) { return 1, nil },
+		recordFn: func(context.Context, int64, []AttendanceInput) error { return nil },
+		listFn:   func(context.Context, int64, int64) ([]Attendance, error) { return nil, nil },
+	}).WithRecapRefresher(func(_ context.Context, schoolID int64, month, year int) error {
+		gotSchool, gotMonth, gotYear = schoolID, month, year
+		return nil
+	})
+
+	_, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 7}, RecordInput{
+		SessionID:   1,
+		Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir"}},
+	})
+	if err != nil {
+		t.Fatalf("Record() error = %v", err)
+	}
+	if gotSchool != 7 || gotMonth != 10 || gotYear != 2026 {
+		t.Fatalf("recap refresh scope = %d/%d/%d, want 7/10/2026", gotSchool, gotMonth, gotYear)
+	}
+}
+
+func TestRecordSucceedsWhenRecapRefreshFails(t *testing.T) {
+	svc := NewService(&fakeRepository{
+		staffFn:  func(context.Context, int64) (int64, error) { return 5, nil },
+		getFn:    func(context.Context, int64, int64) (Session, error) { return Session{ID: 1, ClassID: 2}, nil },
+		canFn:    func(context.Context, int64, int64, int64, *int64) (bool, error) { return true, nil },
+		countFn:  func(context.Context, int64, []int64) (int64, error) { return 1, nil },
+		recordFn: func(context.Context, int64, []AttendanceInput) error { return nil },
+		listFn: func(context.Context, int64, int64) ([]Attendance, error) {
+			return []Attendance{{StudentID: 1, Nama: "Aisyah"}}, nil
+		},
+	}).WithRecapRefresher(func(context.Context, int64, int, int) error {
+		return errors.New("recap sweep failed")
+	})
+
+	detail, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1}, RecordInput{
+		SessionID:   1,
+		Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir"}},
+	})
+	if err != nil {
+		t.Fatalf("Record() error = %v, want nil because attendance is already committed", err)
+	}
+	if len(detail.Attendances) != 1 {
+		t.Fatalf("detail = %+v, want one roster row", detail)
+	}
+}

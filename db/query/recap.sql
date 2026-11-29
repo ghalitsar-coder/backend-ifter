@@ -1,4 +1,6 @@
 -- name: GenerateStudentAttendanceRecaps :execrows
+-- Refresh every draft recap row of the period from the raw attendance log.
+-- Locked recaps keep their verified numbers, so a later correction cannot move them.
 INSERT INTO student_attendance_recaps (
     student_id,
     class_id,
@@ -38,6 +40,79 @@ DO UPDATE SET
     total_alpa = EXCLUDED.total_alpa,
     persentase_hadir = EXCLUDED.persentase_hadir
 WHERE student_attendance_recaps.status_kunci = 'draft';
+
+-- name: ListStudentAttendanceRecapsLive :many
+-- Read the recap for a period straight from the attendance log, so a saved
+-- attendance row shows up immediately without waiting for a generate sweep.
+-- Draft rows are recomputed here; locked rows keep the verified snapshot.
+WITH period AS (
+    SELECT make_date(sqlc.arg(tahun)::integer, sqlc.arg(bulan)::integer, 1) AS starts_on
+), live AS (
+    SELECT
+        sa.student_id,
+        s.class_id,
+        count(*) FILTER (WHERE sa.status = 'hadir')::integer AS total_hadir,
+        count(*) FILTER (WHERE sa.status = 'sakit')::integer AS total_sakit,
+        count(*) FILTER (WHERE sa.status = 'izin')::integer AS total_izin,
+        count(*) FILTER (WHERE sa.status = 'alpa')::integer AS total_alpa,
+        count(*)::integer AS total_recorded
+    FROM student_attendances sa
+    JOIN attendance_sessions s ON s.id = sa.session_id
+    JOIN classes c ON c.id = s.class_id
+    JOIN academic_years ay ON ay.id = c.academic_year_id
+    CROSS JOIN period p
+    WHERE ay.school_id = sqlc.arg(school_id)
+      AND s.tanggal >= p.starts_on
+      AND s.tanggal < (p.starts_on + interval '1 month')::date
+    GROUP BY sa.student_id, s.class_id
+)
+SELECT
+    coalesce(r.id, 0)::bigint AS id,
+    l.student_id,
+    st.nama AS student_name,
+    l.class_id,
+    c.nama_kelas AS class_name,
+    sqlc.arg(bulan)::smallint AS bulan,
+    sqlc.arg(tahun)::smallint AS tahun,
+    CASE WHEN r.status_kunci = 'dikunci' THEN r.total_hadir ELSE l.total_hadir END::integer AS total_hadir,
+    CASE WHEN r.status_kunci = 'dikunci' THEN r.total_sakit ELSE l.total_sakit END::integer AS total_sakit,
+    CASE WHEN r.status_kunci = 'dikunci' THEN r.total_izin ELSE l.total_izin END::integer AS total_izin,
+    CASE WHEN r.status_kunci = 'dikunci' THEN r.total_alpa ELSE l.total_alpa END::integer AS total_alpa,
+    CASE
+        WHEN r.status_kunci = 'dikunci' THEN r.persentase_hadir::float8
+        WHEN l.total_recorded = 0 THEN 0
+        ELSE round(100.0 * l.total_hadir / l.total_recorded, 2)
+    END::float8 AS persentase_hadir,
+    CASE WHEN r.status_kunci = 'dikunci' THEN 'dikunci' ELSE 'draft' END::text AS status_kunci,
+    r.verified_by,
+    coalesce(r.created_at, now()) AS created_at
+FROM live l
+JOIN students st ON st.id = l.student_id
+JOIN classes c ON c.id = l.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+LEFT JOIN student_attendance_recaps r
+    ON r.student_id = l.student_id
+   AND r.class_id = l.class_id
+   AND r.bulan = sqlc.arg(bulan)
+   AND r.tahun = sqlc.arg(tahun)
+WHERE ay.school_id = sqlc.arg(school_id)
+ORDER BY c.tingkat, c.nama_kelas, st.nama, st.id;
+
+-- name: ListStudentDailyAttendances :many
+-- Per-day attendance of one student in a period, backing the recap calendar modal.
+SELECT
+    s.tanggal::date AS tanggal,
+    sa.status::text AS status,
+    sa.keterangan
+FROM student_attendances sa
+JOIN attendance_sessions s ON s.id = sa.session_id
+JOIN classes c ON c.id = s.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE sa.student_id = sqlc.arg(student_id)
+  AND ay.school_id = sqlc.arg(school_id)
+  AND s.tanggal >= make_date(sqlc.arg(tahun)::integer, sqlc.arg(bulan)::integer, 1)
+  AND s.tanggal < (make_date(sqlc.arg(tahun)::integer, sqlc.arg(bulan)::integer, 1) + interval '1 month')::date
+ORDER BY s.tanggal;
 
 -- name: ListStudentAttendanceRecaps :many
 SELECT

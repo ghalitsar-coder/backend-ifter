@@ -26,14 +26,33 @@ func (s *Service) GenerateStudentRecaps(ctx context.Context, schoolID int64, mon
 	return s.ListStudentRecaps(ctx, schoolID, month, year)
 }
 
+// ListStudentRecaps reads the period recap from the attendance log, so a row saved on the
+// attendance page is reflected here without waiting for a generate sweep. Locked recaps keep
+// their verified snapshot.
 func (s *Service) ListStudentRecaps(ctx context.Context, schoolID int64, month, year int) ([]StudentRecap, error) {
 	monthValue, yearValue, err := validatePeriod(schoolID, month, year)
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.repo.ListStudentRecaps(ctx, schoolID, monthValue, yearValue)
+	items, err := s.repo.ListStudentRecapsLive(ctx, schoolID, monthValue, yearValue)
 	if err != nil {
 		return nil, fmt.Errorf("list student recaps: %w", err)
+	}
+	return items, nil
+}
+
+// ListStudentDailyAttendances returns the per-day rows that back the recap calendar modal.
+func (s *Service) ListStudentDailyAttendances(ctx context.Context, studentID, schoolID int64, month, year int) ([]StudentDailyAttendance, error) {
+	if studentID <= 0 {
+		return nil, ErrInvalidID
+	}
+	monthValue, yearValue, err := validatePeriod(schoolID, month, year)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.repo.ListStudentDailyAttendances(ctx, studentID, schoolID, monthValue, yearValue)
+	if err != nil {
+		return nil, fmt.Errorf("list student daily attendances: %w", err)
 	}
 	return items, nil
 }

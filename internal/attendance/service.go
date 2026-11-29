@@ -7,12 +7,23 @@ import (
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
 )
 
+// RecapRefresher rebuilds the monthly recap of a period after attendance changes.
+type RecapRefresher func(ctx context.Context, schoolID int64, month, year int) error
+
 type Service struct {
-	repo Repository
+	repo      Repository
+	refresher RecapRefresher
 }
 
 func NewService(repo Repository) *Service {
 	return &Service{repo: repo}
+}
+
+// WithRecapRefresher returns a copy of the service that rebuilds the monthly recap after a
+// successful attendance save, so the recap page never shows stale totals.
+func (s *Service) WithRecapRefresher(refresher RecapRefresher) *Service {
+	s.refresher = refresher
+	return s
 }
 
 // CreateSession is idempotent: the unique index on (class, tanggal, mapel)
@@ -110,6 +121,13 @@ func (s *Service) Record(ctx context.Context, actor Actor, in RecordInput) (Sess
 
 	if err := s.repo.RecordAttendances(ctx, session.ID, in.Attendances); err != nil {
 		return SessionDetail{}, err
+	}
+
+	// Rebuild the month recap right away. A failure here must not fail the save: the attendance
+	// rows are already committed, and the recap page recomputes live from them anyway.
+	if s.refresher != nil {
+		sessionDate := session.Tanggal.Time()
+		_ = s.refresher(ctx, actor.SchoolID, int(sessionDate.Month()), sessionDate.Year())
 	}
 
 	rows, err := s.repo.ListAttendances(ctx, session.ID, session.ClassID)
