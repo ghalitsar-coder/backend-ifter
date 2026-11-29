@@ -11,6 +11,8 @@ import (
 type Repository interface {
 	GenerateStudentRecaps(ctx context.Context, schoolID int64, month, year int16) error
 	ListStudentRecaps(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error)
+	ListStudentRecapsLive(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error)
+	ListStudentDailyAttendances(ctx context.Context, studentID, schoolID int64, month, year int16) ([]StudentDailyAttendance, error)
 	StudentRecapStatus(ctx context.Context, id, schoolID int64) (string, error)
 	VerifyStudentRecap(ctx context.Context, id, schoolID, userID int64) (Verification, error)
 	GenerateStaffRecaps(ctx context.Context, schoolID int64, month, year int16) error
@@ -56,6 +58,49 @@ func (r *PostgresRepository) ListStudentRecaps(ctx context.Context, schoolID int
 	return items, nil
 }
 
+// ListStudentRecapsLive reads the period recap straight from the attendance log, so a saved
+// attendance row is visible immediately while locked recaps keep their verified snapshot.
+func (r *PostgresRepository) ListStudentRecapsLive(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error) {
+	rows, err := r.queries.ListStudentAttendanceRecapsLive(ctx, db.ListStudentAttendanceRecapsLiveParams{
+		SchoolID: schoolID, Bulan: month, Tahun: year,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]StudentRecap, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, StudentRecap{
+			ID: row.ID, StudentID: row.StudentID, StudentName: row.StudentName,
+			ClassID: row.ClassID, ClassName: row.ClassName, Month: row.Bulan,
+			Year: row.Tahun, TotalHadir: row.TotalHadir, TotalSakit: row.TotalSakit,
+			TotalIzin: row.TotalIzin, TotalAlpa: row.TotalAlpa,
+			AttendanceRate: row.PersentaseHadir, Status: row.StatusKunci,
+			VerifiedBy: row.VerifiedBy, CreatedAt: row.CreatedAt,
+		})
+	}
+	return items, nil
+}
+
+// ListStudentDailyAttendances returns the per-day rows of one student inside a period.
+func (r *PostgresRepository) ListStudentDailyAttendances(ctx context.Context, studentID, schoolID int64, month, year int16) ([]StudentDailyAttendance, error) {
+	rows, err := r.queries.ListStudentDailyAttendances(ctx, db.ListStudentDailyAttendancesParams{
+		StudentID: studentID, SchoolID: schoolID, Bulan: int32(month), Tahun: int32(year),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]StudentDailyAttendance, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, StudentDailyAttendance{
+			Tanggal: row.Tanggal.Format("2006-01-02"), Status: row.Status, Keterangan: row.Keterangan,
+		})
+	}
+	return items, nil
+}
+
+// StudentRecapStatus reports the lock state of one recap row inside the school scope.
 func (r *PostgresRepository) StudentRecapStatus(ctx context.Context, id, schoolID int64) (string, error) {
 	return r.queries.StudentAttendanceRecapStatus(ctx, db.StudentAttendanceRecapStatusParams{
 		ID: id, SchoolID: schoolID,

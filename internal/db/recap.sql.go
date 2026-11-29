@@ -155,6 +155,8 @@ type GenerateStudentAttendanceRecapsParams struct {
 	SchoolID int64 `json:"school_id"`
 }
 
+// Refresh every draft recap row of the period from the raw attendance log.
+// Locked recaps keep their verified numbers, so a later correction cannot move them.
 func (q *Queries) GenerateStudentAttendanceRecaps(ctx context.Context, arg GenerateStudentAttendanceRecapsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, generateStudentAttendanceRecaps, arg.Bulan, arg.Tahun, arg.SchoolID)
 	if err != nil {
@@ -329,6 +331,179 @@ func (q *Queries) ListStudentAttendanceRecaps(ctx context.Context, arg ListStude
 			&i.VerifiedBy,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStudentAttendanceRecapsLive = `-- name: ListStudentAttendanceRecapsLive :many
+WITH period AS (
+    SELECT make_date($2::integer, $1::integer, 1) AS starts_on
+), live AS (
+    SELECT
+        sa.student_id,
+        s.class_id,
+        count(*) FILTER (WHERE sa.status = 'hadir')::integer AS total_hadir,
+        count(*) FILTER (WHERE sa.status = 'sakit')::integer AS total_sakit,
+        count(*) FILTER (WHERE sa.status = 'izin')::integer AS total_izin,
+        count(*) FILTER (WHERE sa.status = 'alpa')::integer AS total_alpa,
+        count(*)::integer AS total_recorded
+    FROM student_attendances sa
+    JOIN attendance_sessions s ON s.id = sa.session_id
+    JOIN classes c ON c.id = s.class_id
+    JOIN academic_years ay ON ay.id = c.academic_year_id
+    CROSS JOIN period p
+    WHERE ay.school_id = $3
+      AND s.tanggal >= p.starts_on
+      AND s.tanggal < (p.starts_on + interval '1 month')::date
+    GROUP BY sa.student_id, s.class_id
+)
+SELECT
+    coalesce(r.id, 0)::bigint AS id,
+    l.student_id,
+    st.nama AS student_name,
+    l.class_id,
+    c.nama_kelas AS class_name,
+    $1::smallint AS bulan,
+    $2::smallint AS tahun,
+    CASE WHEN r.status_kunci = 'dikunci' THEN r.total_hadir ELSE l.total_hadir END::integer AS total_hadir,
+    CASE WHEN r.status_kunci = 'dikunci' THEN r.total_sakit ELSE l.total_sakit END::integer AS total_sakit,
+    CASE WHEN r.status_kunci = 'dikunci' THEN r.total_izin ELSE l.total_izin END::integer AS total_izin,
+    CASE WHEN r.status_kunci = 'dikunci' THEN r.total_alpa ELSE l.total_alpa END::integer AS total_alpa,
+    CASE
+        WHEN r.status_kunci = 'dikunci' THEN r.persentase_hadir::float8
+        WHEN l.total_recorded = 0 THEN 0
+        ELSE round(100.0 * l.total_hadir / l.total_recorded, 2)
+    END::float8 AS persentase_hadir,
+    CASE WHEN r.status_kunci = 'dikunci' THEN 'dikunci' ELSE 'draft' END::text AS status_kunci,
+    r.verified_by,
+    coalesce(r.created_at, now()) AS created_at
+FROM live l
+JOIN students st ON st.id = l.student_id
+JOIN classes c ON c.id = l.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+LEFT JOIN student_attendance_recaps r
+    ON r.student_id = l.student_id
+   AND r.class_id = l.class_id
+   AND r.bulan = $1
+   AND r.tahun = $2
+WHERE ay.school_id = $3
+ORDER BY c.tingkat, c.nama_kelas, st.nama, st.id
+`
+
+type ListStudentAttendanceRecapsLiveParams struct {
+	Bulan    int16 `json:"bulan"`
+	Tahun    int16 `json:"tahun"`
+	SchoolID int64 `json:"school_id"`
+}
+
+type ListStudentAttendanceRecapsLiveRow struct {
+	ID              int64     `json:"id"`
+	StudentID       int64     `json:"student_id"`
+	StudentName     string    `json:"student_name"`
+	ClassID         int64     `json:"class_id"`
+	ClassName       string    `json:"class_name"`
+	Bulan           int16     `json:"bulan"`
+	Tahun           int16     `json:"tahun"`
+	TotalHadir      int32     `json:"total_hadir"`
+	TotalSakit      int32     `json:"total_sakit"`
+	TotalIzin       int32     `json:"total_izin"`
+	TotalAlpa       int32     `json:"total_alpa"`
+	PersentaseHadir float64   `json:"persentase_hadir"`
+	StatusKunci     string    `json:"status_kunci"`
+	VerifiedBy      *int64    `json:"verified_by"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+// Read the recap for a period straight from the attendance log, so a saved
+// attendance row shows up immediately without waiting for a generate sweep.
+// Draft rows are recomputed here; locked rows keep the verified snapshot.
+func (q *Queries) ListStudentAttendanceRecapsLive(ctx context.Context, arg ListStudentAttendanceRecapsLiveParams) ([]ListStudentAttendanceRecapsLiveRow, error) {
+	rows, err := q.db.Query(ctx, listStudentAttendanceRecapsLive, arg.Bulan, arg.Tahun, arg.SchoolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStudentAttendanceRecapsLiveRow{}
+	for rows.Next() {
+		var i ListStudentAttendanceRecapsLiveRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.StudentID,
+			&i.StudentName,
+			&i.ClassID,
+			&i.ClassName,
+			&i.Bulan,
+			&i.Tahun,
+			&i.TotalHadir,
+			&i.TotalSakit,
+			&i.TotalIzin,
+			&i.TotalAlpa,
+			&i.PersentaseHadir,
+			&i.StatusKunci,
+			&i.VerifiedBy,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStudentDailyAttendances = `-- name: ListStudentDailyAttendances :many
+SELECT
+    s.tanggal::date AS tanggal,
+    sa.status::text AS status,
+    sa.keterangan
+FROM student_attendances sa
+JOIN attendance_sessions s ON s.id = sa.session_id
+JOIN classes c ON c.id = s.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE sa.student_id = $1
+  AND ay.school_id = $2
+  AND s.tanggal >= make_date($3::integer, $4::integer, 1)
+  AND s.tanggal < (make_date($3::integer, $4::integer, 1) + interval '1 month')::date
+ORDER BY s.tanggal
+`
+
+type ListStudentDailyAttendancesParams struct {
+	StudentID int64 `json:"student_id"`
+	SchoolID  int64 `json:"school_id"`
+	Tahun     int32 `json:"tahun"`
+	Bulan     int32 `json:"bulan"`
+}
+
+type ListStudentDailyAttendancesRow struct {
+	Tanggal    time.Time `json:"tanggal"`
+	Status     string    `json:"status"`
+	Keterangan *string   `json:"keterangan"`
+}
+
+// Per-day attendance of one student in a period, backing the recap calendar modal.
+func (q *Queries) ListStudentDailyAttendances(ctx context.Context, arg ListStudentDailyAttendancesParams) ([]ListStudentDailyAttendancesRow, error) {
+	rows, err := q.db.Query(ctx, listStudentDailyAttendances,
+		arg.StudentID,
+		arg.SchoolID,
+		arg.Tahun,
+		arg.Bulan,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStudentDailyAttendancesRow{}
+	for rows.Next() {
+		var i ListStudentDailyAttendancesRow
+		if err := rows.Scan(&i.Tanggal, &i.Status, &i.Keterangan); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

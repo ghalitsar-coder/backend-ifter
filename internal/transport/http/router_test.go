@@ -271,6 +271,14 @@ func (routeRecapRepository) ListStudentRecaps(context.Context, int64, int16, int
 	return []recap.StudentRecap{}, nil
 }
 
+func (routeRecapRepository) ListStudentRecapsLive(context.Context, int64, int16, int16) ([]recap.StudentRecap, error) {
+	return []recap.StudentRecap{}, nil
+}
+
+func (routeRecapRepository) ListStudentDailyAttendances(context.Context, int64, int64, int16, int16) ([]recap.StudentDailyAttendance, error) {
+	return []recap.StudentDailyAttendance{}, nil
+}
+
 func (routeRecapRepository) StudentRecapStatus(context.Context, int64, int64) (string, error) {
 	return "draft", nil
 }
@@ -317,7 +325,25 @@ func TestStudentRecapRoutesRequireTUOrAdmin(t *testing.T) {
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/recaps/students", `{"bulan":10,"tahun":2026}`, "Bearer "+login.Data.Token))
 	if rec.Code != http.StatusForbidden {
-		t.Fatalf("guru recap status = %d, want %d: %s", rec.Code, http.StatusForbidden, rec.Body.String())
+		t.Fatalf("guru generate status = %d, want %d: %s", rec.Code, http.StatusForbidden, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students?bulan=10&tahun=2026", "", "Bearer "+login.Data.Token))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("guru list status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students/3/daily?bulan=10&tahun=2026", "", "Bearer "+login.Data.Token))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("guru daily status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students/3/daily?bulan=10&tahun=2026", "", ""))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous daily status = %d, want %d: %s", rec.Code, http.StatusUnauthorized, rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()

@@ -161,9 +161,12 @@ func New(d Deps) *gin.Engine {
 		secured := v1.Group("")
 		secured.Use(middleware.Authenticate(d.Tokens, d.Logger))
 		recapHandler := newRecapHandler(d.Recaps, d.Logger)
+		// Teachers may read student monthly recaps for class history; generate/verify stay TU/admin.
+		readStudentRecaps := middleware.RequireRoles("guru", "tu", "admin")
 		tu := middleware.RequireRoles("tu", "admin")
 		secured.POST("/recaps/students", tu, recapHandler.GenerateStudentRecaps)
-		secured.GET("/recaps/students", tu, recapHandler.ListStudentRecaps)
+		secured.GET("/recaps/students", readStudentRecaps, recapHandler.ListStudentRecaps)
+		secured.GET("/recaps/students/:id/daily", readStudentRecaps, recapHandler.ListStudentDailyAttendances)
 		secured.POST("/recaps/students/:id/verify", tu, recapHandler.VerifyStudentRecap)
 		secured.POST("/recaps/staff", tu, recapHandler.GenerateStaffRecaps)
 		secured.GET("/recaps/staff", tu, recapHandler.ListStaffRecaps)
