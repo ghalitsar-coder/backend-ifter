@@ -4,6 +4,10 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev
 
 DATABASE_URL ?= postgres://app:app@localhost:5432/app?sslmode=disable
 
+# golang-migrate is installed by `make tools` into GOBIN, which is often not on
+# PATH; fall back to the module-installed binary before giving up.
+MIGRATE ?= $(shell command -v migrate 2>/dev/null || echo $(shell go env GOPATH)/bin/migrate)
+
 .PHONY: help run dev build test test-integration fmt fmt-check vet lint tidy check tools db-up db-down migrate-up migrate-down migrate-create sqlc token
 
 help: ## List available targets
@@ -18,7 +22,7 @@ dev: ## One command: start Postgres, migrate, seed demo data, run the API
 	until docker compose exec -T postgres pg_isready -U app -d app >/dev/null 2>&1; do \
 		printf '.'; sleep 1; \
 	done; echo ' ready'
-	migrate -path db/migrations -database "$(DATABASE_URL)" up
+	$(MIGRATE) -path db/migrations -database "$(DATABASE_URL)" up
 	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d app < db/seed/demo.sql >/dev/null
 	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d app < db/seed/demo-roles.sql >/dev/null
 	@echo 'API on http://localhost:8080 (guru1/guru123, tu1, kepsek1, kesiswaan1)'
@@ -62,14 +66,14 @@ db-down: ## Stop local services
 	docker compose down
 
 migrate-up: ## Apply all migrations
-	migrate -path db/migrations -database "$(DATABASE_URL)" up
+	$(MIGRATE) -path db/migrations -database "$(DATABASE_URL)" up
 
 migrate-down: ## Roll back one migration
-	migrate -path db/migrations -database "$(DATABASE_URL)" down 1
+	$(MIGRATE) -path db/migrations -database "$(DATABASE_URL)" down 1
 
 migrate-create: ## Create a migration: make migrate-create name=add_x
 	@if [ -z "$(name)" ]; then echo "usage: make migrate-create name=add_x"; exit 1; fi
-	migrate create -ext sql -dir db/migrations -seq "$(name)"
+	$(MIGRATE) create -ext sql -dir db/migrations -seq "$(name)"
 
 sqlc: ## Regenerate the typed data layer
 	sqlc generate

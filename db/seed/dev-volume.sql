@@ -37,8 +37,8 @@ JOIN roles r ON r.kode = v.role
 WHERE s.npsn = '00000003'
 ON CONFLICT (user_id, role_id) DO NOTHING;
 
-INSERT INTO staff (user_id, nip, nama, jabatan)
-SELECT u.id, v.nip, v.nama, v.jabatan
+INSERT INTO staff (school_id, user_id, nip, nama, jabatan)
+SELECT u.school_id, u.id, v.nip, v.nama, v.jabatan
 FROM users u
 JOIN schools s ON s.id = u.school_id
 JOIN (VALUES
@@ -46,7 +46,7 @@ JOIN (VALUES
     ('volume_guru', '9090002', 'Guru Volume', 'Guru Kelas')
 ) AS v(username, nip, nama, jabatan) ON v.username = u.username
 WHERE s.npsn = '00000003'
-ON CONFLICT (user_id) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- Only 7A gets a wali kelas and subject assignments, so a non-manage guru
 -- hits 403 on every other class.
@@ -63,14 +63,17 @@ CROSS JOIN (VALUES
 WHERE s.npsn = '00000003' AND ay.nama = '2026/2027' AND ay.semester = 'ganjil'
 ON CONFLICT (academic_year_id, nama_kelas) DO NOTHING;
 
-INSERT INTO students (nis, nisn, nama, jenis_kelamin, no_hp_ortu)
-SELECT (3000 + i)::text,
+INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu)
+SELECT s.id,
+       (3000 + i)::text,
        (4000000 + i)::text,
        'Siswa Volume ' || i,
        CASE WHEN i % 2 = 0 THEN 'L' ELSE 'P' END,
        '0812000' || lpad(i::text, 4, '0')
 FROM generate_series(1, 180) AS i
-ON CONFLICT (nis) DO NOTHING;
+CROSS JOIN schools s
+WHERE s.npsn = '00000003'
+ON CONFLICT DO NOTHING;
 
 -- 30 students per class, ordered so the mapping is stable across runs.
 WITH kelas AS (
@@ -90,14 +93,19 @@ FROM siswa
 JOIN kelas ON kelas.rn = ((siswa.rn - 1) / 30) + 1
 ON CONFLICT DO NOTHING;
 
-INSERT INTO subjects (kode, nama) VALUES
+INSERT INTO subjects (school_id, kode, nama)
+SELECT s.id, v.kode, v.nama
+FROM schools s
+CROSS JOIN (VALUES
     ('MTK', 'Matematika'),
     ('BIN', 'Bahasa Indonesia'),
     ('IPA', 'Ilmu Pengetahuan Alam'),
     ('IPS', 'Ilmu Pengetahuan Sosial'),
     ('ENG', 'Bahasa Inggris'),
     ('PJOK', 'Pendidikan Jasmani')
-ON CONFLICT (kode) DO NOTHING;
+) AS v(kode, nama)
+WHERE s.npsn = '00000003'
+ON CONFLICT DO NOTHING;
 
 INSERT INTO class_subjects (class_id, subject_id, teacher_id)
 SELECT c.id, sub.id, g.id

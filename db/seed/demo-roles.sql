@@ -20,8 +20,8 @@ JOIN users u ON u.username = v.username
 JOIN roles r ON r.kode = v.role_kode
 ON CONFLICT (user_id, role_id) DO NOTHING;
 
-INSERT INTO staff (user_id, nip, nama, jabatan)
-SELECT u.id, v.nip, v.nama, v.jabatan
+INSERT INTO staff (school_id, user_id, nip, nama, jabatan)
+SELECT u.school_id, u.id, v.nip, v.nama, v.jabatan
 FROM (VALUES
     ('kepsek1',    '19800303', 'Bapak Hendra', 'Kepala Sekolah'),
     ('kesiswaan1', '19800404', 'Ibu Rina',     'Kesiswaan')

@@ -22,8 +22,9 @@ ON CONFLICT (id) DO NOTHING;
 
 -- ---------------------------------------------------------------- 40 pupils in the demo class
 
-INSERT INTO students (nis, nisn, nama, jenis_kelamin, no_hp_ortu)
+INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu)
 SELECT
+    (SELECT id FROM schools ORDER BY id LIMIT 1),
     lpad((1000 + i)::text, 4, '0'),
     (7700000 + i)::text,
     (ARRAY[
@@ -44,7 +45,7 @@ SELECT
     CASE WHEN i % 2 = 0 THEN 'L' ELSE 'P' END,
     '0812000' || lpad(i::text, 4, '0')
 FROM generate_series(1, 40) AS i
-ON CONFLICT (nis) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 -- Enroll the 40 seeded pupils into both demo classes.
 INSERT INTO class_enrollments (class_id, student_id, tgl_masuk)
@@ -146,8 +147,9 @@ OVERRIDING SYSTEM VALUE VALUES
     (3, 3, 1, '1A', 1)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO students (nis, nisn, nama, jenis_kelamin, no_hp_ortu, is_active)
+INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu, is_active)
 SELECT
+    (SELECT id FROM schools ORDER BY id LIMIT 1),
     lpad((2000 + i)::text, 4, '0'),
     (8800000 + i)::text,
     'Alumni ' || i || ' Kelas 1A',
@@ -155,7 +157,7 @@ SELECT
     '0813000' || lpad(i::text, 4, '0'),
     FALSE
 FROM generate_series(1, 40) AS i
-ON CONFLICT (nis) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO class_enrollments (class_id, student_id, status, tgl_masuk)
 SELECT 3, s.id, 'naik_kelas', DATE '2025-07-01'

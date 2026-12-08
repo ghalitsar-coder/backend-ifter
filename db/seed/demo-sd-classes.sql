@@ -50,11 +50,10 @@ WITH sample_students(nis, nisn, nama, jenis_kelamin, no_hp_ortu, nama_kelas) AS 
         ('1021', '0111000021', 'Ilham Fauzan',      'L', '6281210001021', '6B'),
         ('1022', '0111000022', 'Rania Kartika',     'P', '6281210001022', '6B')
 )
-INSERT INTO students (nis, nisn, nama, jenis_kelamin, no_hp_ortu)
-SELECT nis, nisn, nama, jenis_kelamin, no_hp_ortu
+INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu)
+SELECT (SELECT id FROM schools ORDER BY id LIMIT 1), nis, nisn, nama, jenis_kelamin, no_hp_ortu
 FROM sample_students
-ON CONFLICT (nis) DO UPDATE
-SET no_hp_ortu = COALESCE(students.no_hp_ortu, EXCLUDED.no_hp_ortu);
+ON CONFLICT DO NOTHING;
 
 -- Enroll inserted students into their respective SD classes if they do not yet have an active enrollment.
 WITH sample_enroll(nis, nama_kelas) AS (
