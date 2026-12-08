@@ -49,6 +49,28 @@ func TestPostgresRepositoryIntegration(t *testing.T) {
 		t.Fatalf("ClassInSchool(school 999) = %v, %v; want false, nil", in, err)
 	}
 
+	// The dev database keeps growing (the preview seed enrolls the whole class),
+	// so record only a fixed roster and compare against that, not the full list.
+	var roster []int64
+	rosterRows, err := pool.Query(ctx, `
+		SELECT student_id FROM class_enrollments
+		WHERE class_id = 1 AND status = 'aktif'
+		ORDER BY student_id LIMIT 3`)
+	if err != nil {
+		t.Fatalf("load roster: %v", err)
+	}
+	for rosterRows.Next() {
+		var id int64
+		if err := rosterRows.Scan(&id); err != nil {
+			t.Fatalf("scan roster: %v", err)
+		}
+		roster = append(roster, id)
+	}
+	rosterRows.Close()
+	if len(roster) != 3 {
+		t.Skipf("demo seed needs at least 3 active enrollments in class 1, found %d", len(roster))
+	}
+
 	tanggal := time.Date(2099, 12, 31, 0, 0, 0, 0, time.UTC)
 	_, _ = pool.Exec(ctx, "DELETE FROM attendance_sessions WHERE class_id = 1 AND tanggal = $1", tanggal)
 
@@ -77,11 +99,11 @@ func TestPostgresRepositoryIntegration(t *testing.T) {
 	}
 
 	entries := []AttendanceInput{
-		{StudentID: 1, Status: "hadir"},
-		{StudentID: 2, Status: "sakit"},
-		{StudentID: 3, Status: "izin"},
+		{StudentID: roster[0], Status: "hadir"},
+		{StudentID: roster[1], Status: "sakit"},
+		{StudentID: roster[2], Status: "izin"},
 	}
-	enrolled, err := repo.CountEnrolledStudents(ctx, 1, []int64{1, 2, 3})
+	enrolled, err := repo.CountEnrolledStudents(ctx, 1, roster)
 	if err != nil || enrolled != 3 {
 		t.Fatalf("CountEnrolledStudents() = %d, %v; want 3, nil", enrolled, err)
 	}
@@ -93,8 +115,20 @@ func TestPostgresRepositoryIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAttendances() error = %v", err)
 	}
-	if len(rows) != 3 || rows[0].Status == nil || *rows[0].Status != "hadir" {
-		t.Fatalf("ListAttendances() = %+v, want 3 rows starting with hadir", rows)
+	// ListAttendances returns the full active roster with statuses left-joined in,
+	// so assert on the three students this test recorded.
+	byStudent := make(map[int64]Attendance, len(rows))
+	for _, row := range rows {
+		byStudent[row.StudentID] = row
+	}
+	for i, want := range []string{"hadir", "sakit", "izin"} {
+		got, ok := byStudent[roster[i]]
+		if !ok {
+			t.Fatalf("ListAttendances() missing student %d", roster[i])
+		}
+		if got.Status == nil || *got.Status != want {
+			t.Fatalf("ListAttendances() student %d status = %v, want %s", roster[i], got.Status, want)
+		}
 	}
 
 	locked, err := repo.LockSession(ctx, session.ID)
