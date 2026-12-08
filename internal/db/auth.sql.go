@@ -7,7 +7,57 @@ package db
 
 import (
 	"context"
+	"time"
+
+	"github.com/google/uuid"
 )
+
+const findSessionRoles = `-- name: FindSessionRoles :many
+SELECT r.kode
+FROM users u
+JOIN user_roles ur ON ur.user_id = u.id
+JOIN roles r ON r.id = ur.role_id
+WHERE u.id = $1
+  AND u.school_id = $2
+  AND u.auth_version = $3
+  AND u.is_active
+  AND NOT EXISTS (
+      SELECT 1 FROM revoked_access_tokens t WHERE t.token_id = $4
+  )
+ORDER BY r.id
+`
+
+type FindSessionRolesParams struct {
+	UserID      int64     `json:"user_id"`
+	SchoolID    int64     `json:"school_id"`
+	AuthVersion int64     `json:"auth_version"`
+	TokenID     uuid.UUID `json:"token_id"`
+}
+
+func (q *Queries) FindSessionRoles(ctx context.Context, arg FindSessionRolesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, findSessionRoles,
+		arg.UserID,
+		arg.SchoolID,
+		arg.AuthVersion,
+		arg.TokenID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var kode string
+		if err := rows.Scan(&kode); err != nil {
+			return nil, err
+		}
+		items = append(items, kode)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const findUserForLogin = `-- name: FindUserForLogin :one
 SELECT u.id,
@@ -15,6 +65,7 @@ SELECT u.id,
        u.username,
        u.password_hash,
        u.is_active,
+       u.auth_version,
        COALESCE(s.nama, '') AS nama,
        COALESCE(array_agg(r.kode ORDER BY r.id) FILTER (WHERE r.kode IS NOT NULL),
                 ARRAY[]::varchar[])::varchar[] AS roles
@@ -23,7 +74,7 @@ LEFT JOIN staff s ON s.user_id = u.id
 LEFT JOIN user_roles ur ON ur.user_id = u.id
 LEFT JOIN roles r ON r.id = ur.role_id
 WHERE u.username = $1
-GROUP BY u.id, u.school_id, u.username, u.password_hash, u.is_active, s.nama
+GROUP BY u.id, u.school_id, u.username, u.password_hash, u.is_active, u.auth_version, s.nama
 `
 
 type FindUserForLoginRow struct {
@@ -32,6 +83,7 @@ type FindUserForLoginRow struct {
 	Username     string   `json:"username"`
 	PasswordHash string   `json:"password_hash"`
 	IsActive     bool     `json:"is_active"`
+	AuthVersion  int64    `json:"auth_version"`
 	Nama         string   `json:"nama"`
 	Roles        []string `json:"roles"`
 }
@@ -47,6 +99,7 @@ func (q *Queries) FindUserForLogin(ctx context.Context, username string) (FindUs
 		&i.Username,
 		&i.PasswordHash,
 		&i.IsActive,
+		&i.AuthVersion,
 		&i.Nama,
 		&i.Roles,
 	)
@@ -109,4 +162,46 @@ func (q *Queries) RegisterSchoolAdmin(ctx context.Context, arg RegisterSchoolAdm
 	var i RegisterSchoolAdminRow
 	err := row.Scan(&i.ID, &i.SchoolID, &i.Username)
 	return i, err
+}
+
+const resetUserPassword = `-- name: ResetUserPassword :one
+UPDATE users u
+SET password_hash = $1
+FROM schools s
+WHERE u.school_id = s.id AND s.npsn = $2
+  AND u.username = $3 AND u.is_active
+RETURNING u.id
+`
+
+type ResetUserPasswordParams struct {
+	PasswordHash string `json:"password_hash"`
+	Npsn         string `json:"npsn"`
+	Username     string `json:"username"`
+}
+
+func (q *Queries) ResetUserPassword(ctx context.Context, arg ResetUserPasswordParams) (int64, error) {
+	row := q.db.QueryRow(ctx, resetUserPassword, arg.PasswordHash, arg.Npsn, arg.Username)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const revokeSessionToken = `-- name: RevokeSessionToken :exec
+WITH expired AS (
+    DELETE FROM revoked_access_tokens WHERE expires_at <= now()
+)
+INSERT INTO revoked_access_tokens (token_id, expires_at)
+SELECT $1::uuid, $2::timestamptz
+WHERE $2::timestamptz > now()
+ON CONFLICT (token_id) DO NOTHING
+`
+
+type RevokeSessionTokenParams struct {
+	TokenID   uuid.UUID `json:"token_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (q *Queries) RevokeSessionToken(ctx context.Context, arg RevokeSessionTokenParams) error {
+	_, err := q.db.Exec(ctx, revokeSessionToken, arg.TokenID, arg.ExpiresAt)
+	return err
 }

@@ -64,15 +64,10 @@ func (q *Queries) CreateCounselingRecord(ctx context.Context, arg CreateCounseli
 }
 
 const createDisciplineInspection = `-- name: CreateDisciplineInspection :one
-WITH inserted AS (
-    INSERT INTO discipline_inspections (school_id, class_id, inspector_id, tanggal, jumlah_diperiksa, catatan)
-    VALUES ($1, $2, $3, $4, $5, $6)
-    ON CONFLICT (class_id, tanggal) DO UPDATE
-    SET jumlah_diperiksa = EXCLUDED.jumlah_diperiksa,
-        catatan = EXCLUDED.catatan
-    RETURNING id, school_id, class_id, inspector_id, tanggal, jumlah_diperiksa, catatan, created_at
-)
-SELECT id, school_id, class_id, inspector_id, tanggal, jumlah_diperiksa, catatan, created_at FROM inserted
+INSERT INTO discipline_inspections (school_id, class_id, inspector_id, tanggal, jumlah_diperiksa, catatan)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (class_id, tanggal) DO NOTHING
+RETURNING id, school_id, class_id, inspector_id, tanggal, jumlah_diperiksa, catatan, created_at
 `
 
 type CreateDisciplineInspectionParams struct {
@@ -84,18 +79,7 @@ type CreateDisciplineInspectionParams struct {
 	Catatan         *string   `json:"catatan"`
 }
 
-type CreateDisciplineInspectionRow struct {
-	ID              int64     `json:"id"`
-	SchoolID        int64     `json:"school_id"`
-	ClassID         int64     `json:"class_id"`
-	InspectorID     int64     `json:"inspector_id"`
-	Tanggal         time.Time `json:"tanggal"`
-	JumlahDiperiksa int32     `json:"jumlah_diperiksa"`
-	Catatan         *string   `json:"catatan"`
-	CreatedAt       time.Time `json:"created_at"`
-}
-
-func (q *Queries) CreateDisciplineInspection(ctx context.Context, arg CreateDisciplineInspectionParams) (CreateDisciplineInspectionRow, error) {
+func (q *Queries) CreateDisciplineInspection(ctx context.Context, arg CreateDisciplineInspectionParams) (DisciplineInspection, error) {
 	row := q.db.QueryRow(ctx, createDisciplineInspection,
 		arg.SchoolID,
 		arg.ClassID,
@@ -104,7 +88,7 @@ func (q *Queries) CreateDisciplineInspection(ctx context.Context, arg CreateDisc
 		arg.JumlahDiperiksa,
 		arg.Catatan,
 	)
-	var i CreateDisciplineInspectionRow
+	var i DisciplineInspection
 	err := row.Scan(
 		&i.ID,
 		&i.SchoolID,
@@ -267,21 +251,6 @@ func (q *Queries) DeleteStudentViolation(ctx context.Context, arg DeleteStudentV
 	return result.RowsAffected(), nil
 }
 
-const deleteStudentViolationsByInspection = `-- name: DeleteStudentViolationsByInspection :exec
-DELETE FROM student_violations
-WHERE inspection_id = $1 AND school_id = $2
-`
-
-type DeleteStudentViolationsByInspectionParams struct {
-	InspectionID *int64 `json:"inspection_id"`
-	SchoolID     int64  `json:"school_id"`
-}
-
-func (q *Queries) DeleteStudentViolationsByInspection(ctx context.Context, arg DeleteStudentViolationsByInspectionParams) error {
-	_, err := q.db.Exec(ctx, deleteStudentViolationsByInspection, arg.InspectionID, arg.SchoolID)
-	return err
-}
-
 const deleteViolationType = `-- name: DeleteViolationType :execrows
 DELETE FROM violation_types
 WHERE id = $1 AND school_id = $2
@@ -300,14 +269,56 @@ func (q *Queries) DeleteViolationType(ctx context.Context, arg DeleteViolationTy
 	return result.RowsAffected(), nil
 }
 
+const disciplineInspectorInSchool = `-- name: DisciplineInspectorInSchool :one
+SELECT EXISTS (
+    SELECT 1 FROM staff st JOIN users u ON u.id = st.user_id
+    WHERE st.id = $1 AND u.school_id = $2 AND st.is_active
+)::boolean
+`
+
+type DisciplineInspectorInSchoolParams struct {
+	StaffID  int64 `json:"staff_id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) DisciplineInspectorInSchool(ctx context.Context, arg DisciplineInspectorInSchoolParams) (bool, error) {
+	row := q.db.QueryRow(ctx, disciplineInspectorInSchool, arg.StaffID, arg.SchoolID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const findDisciplineInspectionByClassDate = `-- name: FindDisciplineInspectionByClassDate :one
+SELECT id FROM discipline_inspections
+WHERE class_id = $1 AND tanggal = $2 AND school_id = $3
+FOR UPDATE
+`
+
+type FindDisciplineInspectionByClassDateParams struct {
+	ClassID  int64     `json:"class_id"`
+	Tanggal  time.Time `json:"tanggal"`
+	SchoolID int64     `json:"school_id"`
+}
+
+func (q *Queries) FindDisciplineInspectionByClassDate(ctx context.Context, arg FindDisciplineInspectionByClassDateParams) (int64, error) {
+	row := q.db.QueryRow(ctx, findDisciplineInspectionByClassDate, arg.ClassID, arg.Tanggal, arg.SchoolID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const getCounselingRecord = `-- name: GetCounselingRecord :one
 SELECT cr.id, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS counselor_name
 FROM counseling_records cr
 JOIN students s ON s.id = cr.student_id
+JOIN discipline_school_students ds ON ds.student_id = s.id AND ds.school_id = cr.school_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
+    AND EXISTS (SELECT 1 FROM classes ec JOIN academic_years ay ON ay.id = ec.academic_year_id
+                WHERE ec.id = ce.class_id AND ay.school_id = cr.school_id)
 LEFT JOIN classes c ON c.id = ce.class_id
 LEFT JOIN staff st ON st.id = cr.counselor_id
+    AND EXISTS (SELECT 1 FROM users u WHERE u.id = st.user_id AND u.school_id = cr.school_id)
 WHERE cr.id = $1 AND cr.school_id = $2
 `
 
@@ -360,7 +371,9 @@ SELECT di.id, di.school_id, di.class_id, di.inspector_id, di.tanggal, di.jumlah_
        c.nama_kelas, st.nama AS inspector_name
 FROM discipline_inspections di
 JOIN classes c ON c.id = di.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id AND ay.school_id = di.school_id
 JOIN staff st ON st.id = di.inspector_id
+JOIN users u ON u.id = st.user_id AND u.school_id = di.school_id
 WHERE di.id = $1 AND di.school_id = $2
 `
 
@@ -404,12 +417,16 @@ const getParentSummons = `-- name: GetParentSummons :one
 SELECT ps.id, ps.school_id, ps.student_id, ps.created_by, ps.nomor_surat, ps.tanggal_surat, ps.jadwal_pertemuan,
        ps.ruangan, ps.alasan, ps.nama_ortu, ps.no_hp_ortu, ps.status, ps.sent_at, ps.completed_at, ps.catatan_hasil, ps.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name,
-       COALESCE((SELECT SUM(sv.poin) FROM student_violations sv WHERE sv.student_id = ps.student_id AND sv.school_id = ps.school_id), 0)::bigint AS total_points
+       COALESCE((SELECT SUM(sv.poin) FROM discipline_scoped_violations sv WHERE sv.student_id = ps.student_id AND sv.school_id = ps.school_id), 0)::bigint AS total_points
 FROM parent_summons ps
 JOIN students s ON s.id = ps.student_id
+JOIN discipline_school_students ds ON ds.student_id = s.id AND ds.school_id = ps.school_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
+    AND EXISTS (SELECT 1 FROM classes ec JOIN academic_years ay ON ay.id = ec.academic_year_id
+                WHERE ec.id = ce.class_id AND ay.school_id = ps.school_id)
 LEFT JOIN classes c ON c.id = ce.class_id
 LEFT JOIN staff st ON st.id = ps.created_by
+    AND EXISTS (SELECT 1 FROM users u WHERE u.id = st.user_id AND u.school_id = ps.school_id)
 WHERE ps.id = $1 AND ps.school_id = $2
 `
 
@@ -474,7 +491,7 @@ func (q *Queries) GetParentSummons(ctx context.Context, arg GetParentSummonsPara
 const getStudentPointsSummary = `-- name: GetStudentPointsSummary :one
 SELECT COALESCE(SUM(sv.poin), 0)::bigint AS total_points,
        COUNT(sv.id)::bigint AS total_incidents
-FROM student_violations sv
+FROM discipline_scoped_violations sv
 WHERE sv.student_id = $1
   AND sv.school_id = $2
 `
@@ -500,10 +517,12 @@ const getStudentViolationByID = `-- name: GetStudentViolationByID :one
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
-FROM student_violations sv
+FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
-LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
-LEFT JOIN classes c ON c.id = ce.class_id
+JOIN student_violations source ON source.id = sv.id AND source.school_id = sv.school_id
+LEFT JOIN discipline_inspections di ON di.id = sv.inspection_id AND di.school_id = sv.school_id
+LEFT JOIN classes c ON c.id = COALESCE(di.class_id, source.incident_class_id)
+    AND EXISTS (SELECT 1 FROM academic_years ay WHERE ay.id = c.academic_year_id AND ay.school_id = sv.school_id)
 JOIN violation_types vt ON vt.id = sv.violation_type_id
 WHERE sv.id = $1 AND sv.school_id = $2
 `
@@ -640,9 +659,13 @@ SELECT cr.id, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik
        s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS counselor_name
 FROM counseling_records cr
 JOIN students s ON s.id = cr.student_id
+JOIN discipline_school_students ds ON ds.student_id = s.id AND ds.school_id = cr.school_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
+    AND EXISTS (SELECT 1 FROM classes ec JOIN academic_years ay ON ay.id = ec.academic_year_id
+                WHERE ec.id = ce.class_id AND ay.school_id = cr.school_id)
 LEFT JOIN classes c ON c.id = ce.class_id
 LEFT JOIN staff st ON st.id = cr.counselor_id
+    AND EXISTS (SELECT 1 FROM users u WHERE u.id = st.user_id AND u.school_id = cr.school_id)
 WHERE cr.school_id = $1
   AND ($2::bigint IS NULL OR cr.student_id = $2)
   AND ($3::varchar IS NULL OR cr.status = $3)
@@ -712,7 +735,9 @@ SELECT di.id, di.school_id, di.class_id, di.inspector_id, di.tanggal, di.jumlah_
        c.nama_kelas, st.nama AS inspector_name
 FROM discipline_inspections di
 JOIN classes c ON c.id = di.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id AND ay.school_id = di.school_id
 JOIN staff st ON st.id = di.inspector_id
+JOIN users u ON u.id = st.user_id AND u.school_id = di.school_id
 WHERE di.school_id = $1
   AND ($2::bigint IS NULL OR di.class_id = $2)
   AND ($3::date IS NULL OR di.tanggal = $3)
@@ -773,12 +798,16 @@ const listParentSummons = `-- name: ListParentSummons :many
 SELECT ps.id, ps.school_id, ps.student_id, ps.created_by, ps.nomor_surat, ps.tanggal_surat, ps.jadwal_pertemuan,
        ps.ruangan, ps.alasan, ps.nama_ortu, ps.no_hp_ortu, ps.status, ps.sent_at, ps.completed_at, ps.catatan_hasil, ps.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name,
-       COALESCE((SELECT SUM(sv.poin) FROM student_violations sv WHERE sv.student_id = ps.student_id AND sv.school_id = ps.school_id), 0)::bigint AS total_points
+       COALESCE((SELECT SUM(sv.poin) FROM discipline_scoped_violations sv WHERE sv.student_id = ps.student_id AND sv.school_id = ps.school_id), 0)::bigint AS total_points
 FROM parent_summons ps
 JOIN students s ON s.id = ps.student_id
+JOIN discipline_school_students ds ON ds.student_id = s.id AND ds.school_id = ps.school_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
+    AND EXISTS (SELECT 1 FROM classes ec JOIN academic_years ay ON ay.id = ec.academic_year_id
+                WHERE ec.id = ce.class_id AND ay.school_id = ps.school_id)
 LEFT JOIN classes c ON c.id = ce.class_id
 LEFT JOIN staff st ON st.id = ps.created_by
+    AND EXISTS (SELECT 1 FROM users u WHERE u.id = st.user_id AND u.school_id = ps.school_id)
 WHERE ps.school_id = $1
   AND ($2::bigint IS NULL OR ps.student_id = $2)
   AND ($3::varchar IS NULL OR ps.status = $3)
@@ -920,10 +949,12 @@ const listStudentViolations = `-- name: ListStudentViolations :many
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
-FROM student_violations sv
+FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
-LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
-LEFT JOIN classes c ON c.id = ce.class_id
+JOIN student_violations source ON source.id = sv.id AND source.school_id = sv.school_id
+LEFT JOIN discipline_inspections di ON di.id = sv.inspection_id AND di.school_id = sv.school_id
+LEFT JOIN classes c ON c.id = COALESCE(di.class_id, source.incident_class_id)
+    AND EXISTS (SELECT 1 FROM academic_years ay WHERE ay.id = c.academic_year_id AND ay.school_id = sv.school_id)
 JOIN violation_types vt ON vt.id = sv.violation_type_id
 WHERE sv.school_id = $1
   AND ($2::bigint IS NULL OR sv.student_id = $2)
@@ -1006,9 +1037,11 @@ SELECT s.id AS student_id, s.nis, s.nama AS student_name, s.no_hp_ortu,
        COALESCE(SUM(sv.poin), 0)::bigint AS total_points,
        COUNT(sv.id)::bigint AS total_incidents,
        MAX(sv.tanggal)::date AS last_violation_date
-FROM student_violations sv
+FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
+    AND EXISTS (SELECT 1 FROM classes ec JOIN academic_years ay ON ay.id = ec.academic_year_id
+                WHERE ec.id = ce.class_id AND ay.school_id = sv.school_id)
 LEFT JOIN classes c ON c.id = ce.class_id
 WHERE sv.school_id = $1
 GROUP BY s.id, s.nis, s.nama, s.no_hp_ortu, c.id, c.nama_kelas
@@ -1112,14 +1145,14 @@ const listViolationsByInspectionIDs = `-- name: ListViolationsByInspectionIDs :m
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
-FROM student_violations sv
+FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
-LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
-LEFT JOIN classes c ON c.id = ce.class_id
+JOIN discipline_inspections di ON di.id = sv.inspection_id AND di.school_id = sv.school_id
+JOIN classes c ON c.id = di.class_id
 JOIN violation_types vt ON vt.id = sv.violation_type_id
 WHERE sv.school_id = $1
   AND sv.inspection_id = ANY($2::bigint[])
-ORDER BY s.nama, vt.kode
+ORDER BY s.nama, vt.kode, sv.id
 `
 
 type ListViolationsByInspectionIDsParams struct {
@@ -1140,7 +1173,7 @@ type ListViolationsByInspectionIDsRow struct {
 	CreatedAt         time.Time `json:"created_at"`
 	Nis               *string   `json:"nis"`
 	StudentName       string    `json:"student_name"`
-	NamaKelas         *string   `json:"nama_kelas"`
+	NamaKelas         string    `json:"nama_kelas"`
 	ViolationCode     string    `json:"violation_code"`
 	ViolationName     string    `json:"violation_name"`
 	ViolationCategory string    `json:"violation_category"`
@@ -1183,9 +1216,109 @@ func (q *Queries) ListViolationsByInspectionIDs(ctx context.Context, arg ListVio
 	return items, nil
 }
 
+const lockDisciplineClassInSchool = `-- name: LockDisciplineClassInSchool :one
+SELECT c.id FROM classes c
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE c.id = $1 AND ay.school_id = $2
+FOR SHARE OF c, ay
+`
+
+type LockDisciplineClassInSchoolParams struct {
+	ClassID  int64 `json:"class_id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) LockDisciplineClassInSchool(ctx context.Context, arg LockDisciplineClassInSchoolParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockDisciplineClassInSchool, arg.ClassID, arg.SchoolID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockDisciplineInspection = `-- name: LockDisciplineInspection :one
+SELECT di.id, di.school_id, di.class_id, di.inspector_id, di.tanggal, di.jumlah_diperiksa, di.catatan, di.created_at
+FROM discipline_inspections di
+JOIN classes c ON c.id = di.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id AND ay.school_id = di.school_id
+JOIN staff st ON st.id = di.inspector_id
+JOIN users u ON u.id = st.user_id AND u.school_id = di.school_id
+WHERE di.id = $1 AND di.school_id = $2
+FOR UPDATE OF di FOR SHARE OF c, ay, st, u
+`
+
+type LockDisciplineInspectionParams struct {
+	ID       int64 `json:"id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) LockDisciplineInspection(ctx context.Context, arg LockDisciplineInspectionParams) (DisciplineInspection, error) {
+	row := q.db.QueryRow(ctx, lockDisciplineInspection, arg.ID, arg.SchoolID)
+	var i DisciplineInspection
+	err := row.Scan(
+		&i.ID,
+		&i.SchoolID,
+		&i.ClassID,
+		&i.InspectorID,
+		&i.Tanggal,
+		&i.JumlahDiperiksa,
+		&i.Catatan,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const lockDisciplineStudentInSchool = `-- name: LockDisciplineStudentInSchool :one
+SELECT c.id
+FROM class_enrollments ce
+JOIN students s ON s.id = ce.student_id
+JOIN classes c ON c.id = ce.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE s.id = $1 AND ay.school_id = $2
+  AND ce.status = 'aktif' AND s.is_active
+  AND ce.tgl_masuk <= $3::date
+  AND ($4::bigint IS NULL OR c.id = $4)
+FOR SHARE OF ce, s, c, ay
+`
+
+type LockDisciplineStudentInSchoolParams struct {
+	StudentID int64     `json:"student_id"`
+	SchoolID  int64     `json:"school_id"`
+	Tanggal   time.Time `json:"tanggal"`
+	ClassID   *int64    `json:"class_id"`
+}
+
+func (q *Queries) LockDisciplineStudentInSchool(ctx context.Context, arg LockDisciplineStudentInSchoolParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockDisciplineStudentInSchool,
+		arg.StudentID,
+		arg.SchoolID,
+		arg.Tanggal,
+		arg.ClassID,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const moveInspectionViolationDates = `-- name: MoveInspectionViolationDates :exec
+UPDATE student_violations
+SET tanggal = $1
+WHERE school_id = $2 AND id = ANY($3::bigint[])
+`
+
+type MoveInspectionViolationDatesParams struct {
+	Tanggal  time.Time `json:"tanggal"`
+	SchoolID int64     `json:"school_id"`
+	Ids      []int64   `json:"ids"`
+}
+
+func (q *Queries) MoveInspectionViolationDates(ctx context.Context, arg MoveInspectionViolationDatesParams) error {
+	_, err := q.db.Exec(ctx, moveInspectionViolationDates, arg.Tanggal, arg.SchoolID, arg.Ids)
+	return err
+}
+
 const recordStudentViolation = `-- name: RecordStudentViolation :one
-INSERT INTO student_violations (school_id, inspection_id, student_id, violation_type_id, poin, keterangan, tindak_lanjut, tanggal)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO student_violations (school_id, inspection_id, student_id, violation_type_id, poin, keterangan, tindak_lanjut, tanggal, incident_class_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING id, school_id, inspection_id, student_id, violation_type_id, poin, keterangan, tindak_lanjut, tanggal, created_at
 `
 
@@ -1198,9 +1331,23 @@ type RecordStudentViolationParams struct {
 	Keterangan      *string   `json:"keterangan"`
 	TindakLanjut    *string   `json:"tindak_lanjut"`
 	Tanggal         time.Time `json:"tanggal"`
+	IncidentClassID *int64    `json:"incident_class_id"`
 }
 
-func (q *Queries) RecordStudentViolation(ctx context.Context, arg RecordStudentViolationParams) (StudentViolation, error) {
+type RecordStudentViolationRow struct {
+	ID              int64     `json:"id"`
+	SchoolID        int64     `json:"school_id"`
+	InspectionID    *int64    `json:"inspection_id"`
+	StudentID       int64     `json:"student_id"`
+	ViolationTypeID int64     `json:"violation_type_id"`
+	Poin            int32     `json:"poin"`
+	Keterangan      *string   `json:"keterangan"`
+	TindakLanjut    *string   `json:"tindak_lanjut"`
+	Tanggal         time.Time `json:"tanggal"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+func (q *Queries) RecordStudentViolation(ctx context.Context, arg RecordStudentViolationParams) (RecordStudentViolationRow, error) {
 	row := q.db.QueryRow(ctx, recordStudentViolation,
 		arg.SchoolID,
 		arg.InspectionID,
@@ -1210,8 +1357,9 @@ func (q *Queries) RecordStudentViolation(ctx context.Context, arg RecordStudentV
 		arg.Keterangan,
 		arg.TindakLanjut,
 		arg.Tanggal,
+		arg.IncidentClassID,
 	)
-	var i StudentViolation
+	var i RecordStudentViolationRow
 	err := row.Scan(
 		&i.ID,
 		&i.SchoolID,
@@ -1225,6 +1373,27 @@ func (q *Queries) RecordStudentViolation(ctx context.Context, arg RecordStudentV
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const removeUnfollowedInspectionViolation = `-- name: RemoveUnfollowedInspectionViolation :execrows
+DELETE FROM student_violations
+WHERE id = $1 AND school_id = $2
+  AND inspection_id = $3
+  AND NULLIF(btrim(tindak_lanjut), '') IS NULL
+`
+
+type RemoveUnfollowedInspectionViolationParams struct {
+	ID           int64  `json:"id"`
+	SchoolID     int64  `json:"school_id"`
+	InspectionID *int64 `json:"inspection_id"`
+}
+
+func (q *Queries) RemoveUnfollowedInspectionViolation(ctx context.Context, arg RemoveUnfollowedInspectionViolationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeUnfollowedInspectionViolation, arg.ID, arg.SchoolID, arg.InspectionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const studentInSchool = `-- name: StudentInSchool :one
@@ -1406,7 +1575,8 @@ SET violation_type_id = $1,
     keterangan = $3,
     tindak_lanjut = $4,
     tanggal = $5
-WHERE id = $6 AND school_id = $7
+WHERE student_violations.id = $6 AND student_violations.school_id = $7
+  AND student_violations.id IN (SELECT sv.id FROM discipline_scoped_violations sv)
 RETURNING id, school_id, inspection_id, student_id, violation_type_id, poin, keterangan, tindak_lanjut, tanggal, created_at
 `
 
@@ -1420,7 +1590,20 @@ type UpdateStudentViolationParams struct {
 	SchoolID        int64     `json:"school_id"`
 }
 
-func (q *Queries) UpdateStudentViolation(ctx context.Context, arg UpdateStudentViolationParams) (StudentViolation, error) {
+type UpdateStudentViolationRow struct {
+	ID              int64     `json:"id"`
+	SchoolID        int64     `json:"school_id"`
+	InspectionID    *int64    `json:"inspection_id"`
+	StudentID       int64     `json:"student_id"`
+	ViolationTypeID int64     `json:"violation_type_id"`
+	Poin            int32     `json:"poin"`
+	Keterangan      *string   `json:"keterangan"`
+	TindakLanjut    *string   `json:"tindak_lanjut"`
+	Tanggal         time.Time `json:"tanggal"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+func (q *Queries) UpdateStudentViolation(ctx context.Context, arg UpdateStudentViolationParams) (UpdateStudentViolationRow, error) {
 	row := q.db.QueryRow(ctx, updateStudentViolation,
 		arg.ViolationTypeID,
 		arg.Poin,
@@ -1430,7 +1613,7 @@ func (q *Queries) UpdateStudentViolation(ctx context.Context, arg UpdateStudentV
 		arg.ID,
 		arg.SchoolID,
 	)
-	var i StudentViolation
+	var i UpdateStudentViolationRow
 	err := row.Scan(
 		&i.ID,
 		&i.SchoolID,
@@ -1449,7 +1632,8 @@ func (q *Queries) UpdateStudentViolation(ctx context.Context, arg UpdateStudentV
 const updateStudentViolationFollowup = `-- name: UpdateStudentViolationFollowup :one
 UPDATE student_violations
 SET tindak_lanjut = $1
-WHERE id = $2 AND school_id = $3
+WHERE student_violations.id = $2 AND student_violations.school_id = $3
+  AND student_violations.id IN (SELECT sv.id FROM discipline_scoped_violations sv)
 RETURNING id, school_id, inspection_id, student_id, violation_type_id, poin, keterangan, tindak_lanjut, tanggal, created_at
 `
 
@@ -1459,9 +1643,22 @@ type UpdateStudentViolationFollowupParams struct {
 	SchoolID     int64   `json:"school_id"`
 }
 
-func (q *Queries) UpdateStudentViolationFollowup(ctx context.Context, arg UpdateStudentViolationFollowupParams) (StudentViolation, error) {
+type UpdateStudentViolationFollowupRow struct {
+	ID              int64     `json:"id"`
+	SchoolID        int64     `json:"school_id"`
+	InspectionID    *int64    `json:"inspection_id"`
+	StudentID       int64     `json:"student_id"`
+	ViolationTypeID int64     `json:"violation_type_id"`
+	Poin            int32     `json:"poin"`
+	Keterangan      *string   `json:"keterangan"`
+	TindakLanjut    *string   `json:"tindak_lanjut"`
+	Tanggal         time.Time `json:"tanggal"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
+func (q *Queries) UpdateStudentViolationFollowup(ctx context.Context, arg UpdateStudentViolationFollowupParams) (UpdateStudentViolationFollowupRow, error) {
 	row := q.db.QueryRow(ctx, updateStudentViolationFollowup, arg.TindakLanjut, arg.ID, arg.SchoolID)
-	var i StudentViolation
+	var i UpdateStudentViolationFollowupRow
 	err := row.Scan(
 		&i.ID,
 		&i.SchoolID,

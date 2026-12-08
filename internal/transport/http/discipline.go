@@ -348,7 +348,7 @@ func (h *disciplineHandler) UpdateFollowup(c *gin.Context) {
 type createInspectionRequest struct {
 	ClassID         int64                                      `json:"class_id" binding:"required"`
 	Tanggal         string                                     `json:"tanggal" binding:"required"`
-	JumlahDiperiksa int32                                      `json:"jumlah_diperiksa" binding:"required"`
+	JumlahDiperiksa *int32                                     `json:"jumlah_diperiksa" binding:"required"`
 	Catatan         *string                                    `json:"catatan"`
 	Violations      []discipline.CreateInspectionViolationItem `json:"violations"`
 }
@@ -368,7 +368,7 @@ func (h *disciplineHandler) CreateInspection(c *gin.Context) {
 	inspection, err := h.service.CreateInspection(c.Request.Context(), actor, discipline.CreateInspectionInput{
 		ClassID:         req.ClassID,
 		Tanggal:         req.Tanggal,
-		JumlahDiperiksa: req.JumlahDiperiksa,
+		JumlahDiperiksa: *req.JumlahDiperiksa,
 		Catatan:         req.Catatan,
 		Violations:      req.Violations,
 	})
@@ -732,6 +732,8 @@ func (h *disciplineHandler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, discipline.ErrNotFound):
 		response.Error(c, http.StatusNotFound, "not_found", "resource not found")
+	case errors.Is(err, discipline.ErrInspectionFollowup):
+		response.Error(c, http.StatusConflict, "inspection_followup_exists", "remove the violation explicitly because it already has a follow-up")
 	case errors.Is(err, discipline.ErrConflict):
 		response.Error(c, http.StatusConflict, "conflict", "data already exists or is referenced by other records")
 	case errors.Is(err, discipline.ErrForbidden):
@@ -748,6 +750,10 @@ func (h *disciplineHandler) writeError(c *gin.Context, err error) {
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_status", "invalid status value")
 	case errors.Is(err, discipline.ErrInvalidClass):
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_class", "class_id must belong to your school")
+	case errors.Is(err, discipline.ErrInvalidInspection):
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_inspection", "inspection must match the school, class, and date")
+	case errors.Is(err, discipline.ErrInvalidCheckedCount):
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_checked_count", "jumlah_diperiksa must cover students with violations")
 	case errors.Is(err, discipline.ErrInvalidDate):
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_date", "tanggal must be YYYY-MM-DD")
 	case errors.Is(err, discipline.ErrInvalidDateTime):

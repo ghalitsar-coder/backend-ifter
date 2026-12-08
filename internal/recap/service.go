@@ -2,6 +2,7 @@ package recap
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
@@ -23,18 +24,18 @@ func (s *Service) GenerateStudentRecaps(ctx context.Context, schoolID int64, mon
 	if err := s.repo.GenerateStudentRecaps(ctx, schoolID, monthValue, yearValue); err != nil {
 		return nil, fmt.Errorf("generate student recaps: %w", err)
 	}
-	return s.ListStudentRecaps(ctx, schoolID, month, year)
+	return s.ListStudentRecaps(ctx, schoolID, month, year, StudentReadScope{})
 }
 
 // ListStudentRecaps reads the period recap from the attendance log, so a row saved on the
 // attendance page is reflected here without waiting for a generate sweep. Locked recaps keep
 // their verified snapshot.
-func (s *Service) ListStudentRecaps(ctx context.Context, schoolID int64, month, year int) ([]StudentRecap, error) {
+func (s *Service) ListStudentRecaps(ctx context.Context, schoolID int64, month, year int, scope StudentReadScope) ([]StudentRecap, error) {
 	monthValue, yearValue, err := validatePeriod(schoolID, month, year)
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.repo.ListStudentRecapsLive(ctx, schoolID, monthValue, yearValue)
+	items, err := s.repo.ListStudentRecapsLive(ctx, schoolID, monthValue, yearValue, scope)
 	if err != nil {
 		return nil, fmt.Errorf("list student recaps: %w", err)
 	}
@@ -42,7 +43,7 @@ func (s *Service) ListStudentRecaps(ctx context.Context, schoolID int64, month, 
 }
 
 // ListStudentDailyAttendances returns the per-day rows that back the recap calendar modal.
-func (s *Service) ListStudentDailyAttendances(ctx context.Context, studentID, schoolID int64, month, year int) ([]StudentDailyAttendance, error) {
+func (s *Service) ListStudentDailyAttendances(ctx context.Context, studentID, schoolID int64, month, year int, scope StudentReadScope) ([]StudentDailyAttendance, error) {
 	if studentID <= 0 {
 		return nil, ErrInvalidID
 	}
@@ -50,21 +51,24 @@ func (s *Service) ListStudentDailyAttendances(ctx context.Context, studentID, sc
 	if err != nil {
 		return nil, err
 	}
-	items, err := s.repo.ListStudentDailyAttendances(ctx, studentID, schoolID, monthValue, yearValue)
+	items, err := s.repo.ListStudentDailyAttendances(ctx, studentID, schoolID, monthValue, yearValue, scope)
 	if err != nil {
 		return nil, fmt.Errorf("list student daily attendances: %w", err)
 	}
 	return items, nil
 }
 
-func (s *Service) VerifyStudentRecap(ctx context.Context, id, schoolID, userID int64) (Verification, error) {
+func (s *Service) VerifyStudentRecap(ctx context.Context, id, schoolID, userID int64, revision string) (Verification, error) {
 	if id <= 0 {
 		return Verification{}, ErrInvalidID
 	}
 	if schoolID <= 0 || userID <= 0 {
 		return Verification{}, ErrForbidden
 	}
-	verified, err := s.repo.VerifyStudentRecap(ctx, id, schoolID, userID)
+	if !validSourceRevision(revision) {
+		return Verification{}, ErrInvalidRevision
+	}
+	verified, err := s.repo.VerifyStudentRecap(ctx, id, schoolID, userID, revision)
 	if err == nil {
 		return verified, nil
 	}
@@ -82,7 +86,7 @@ func (s *Service) VerifyStudentRecap(ctx context.Context, id, schoolID, userID i
 	if status == "dikunci" {
 		return Verification{}, ErrLocked
 	}
-	return Verification{}, fmt.Errorf("verify student recap: unexpected status %q", status)
+	return Verification{}, ErrStale
 }
 
 func (s *Service) GenerateStaffRecaps(ctx context.Context, schoolID int64, month, year int) ([]StaffRecap, error) {
@@ -108,14 +112,17 @@ func (s *Service) ListStaffRecaps(ctx context.Context, schoolID int64, month, ye
 	return items, nil
 }
 
-func (s *Service) VerifyStaffRecap(ctx context.Context, id, schoolID, userID int64) (Verification, error) {
+func (s *Service) VerifyStaffRecap(ctx context.Context, id, schoolID, userID int64, revision string) (Verification, error) {
 	if id <= 0 {
 		return Verification{}, ErrInvalidID
 	}
 	if schoolID <= 0 || userID <= 0 {
 		return Verification{}, ErrForbidden
 	}
-	verified, err := s.repo.VerifyStaffRecap(ctx, id, schoolID, userID)
+	if !validSourceRevision(revision) {
+		return Verification{}, ErrInvalidRevision
+	}
+	verified, err := s.repo.VerifyStaffRecap(ctx, id, schoolID, userID, revision)
 	if err == nil {
 		return verified, nil
 	}
@@ -133,7 +140,15 @@ func (s *Service) VerifyStaffRecap(ctx context.Context, id, schoolID, userID int
 	if status == "dikunci" {
 		return Verification{}, ErrLocked
 	}
-	return Verification{}, fmt.Errorf("verify staff recap: unexpected status %q", status)
+	return Verification{}, ErrStale
+}
+
+func validSourceRevision(revision string) bool {
+	if len(revision) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(revision)
+	return err == nil
 }
 
 func validatePeriod(schoolID int64, month, year int) (int16, int16, error) {

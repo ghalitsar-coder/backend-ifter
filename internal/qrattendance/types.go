@@ -15,6 +15,7 @@ var (
 	ErrNotFound        = errors.New("QR session or active staff not found")
 	ErrSessionExists   = errors.New("QR session already exists for date and type")
 	ErrSessionClosed   = errors.New("QR session is closed")
+	ErrPeriodLocked    = errors.New("staff attendance recap is locked")
 	ErrOutsideWindow   = errors.New("QR session is outside its attendance window")
 	ErrInvalidCode     = errors.New("invalid QR code")
 	ErrExpiredCode     = errors.New("expired QR code")
@@ -74,14 +75,16 @@ type ScanResult struct {
 	Date      string    `json:"tanggal"`
 	Status    string    `json:"status"`
 	ScannedAt time.Time `json:"waktu_scan"`
+	TimeZone  string    `json:"time_zone"`
 }
 
 type Repository interface {
+	SchoolTimeZone(ctx context.Context, schoolID int64) (string, error)
 	FindOpenSession(ctx context.Context, schoolID int64, date time.Time, clock string) (SessionRecord, error)
 	CreateSession(ctx context.Context, schoolID, creatorID int64, secret string, input CreateSessionInput, date time.Time, openAt, closeAt string, lateAfter *string) (SessionRecord, error)
 	GetSession(ctx context.Context, id, schoolID int64) (SessionRecord, error)
 	CloseSession(ctx context.Context, id, schoolID int64) error
 	FindActiveStaff(ctx context.Context, userID, schoolID int64) (int64, error)
-	CheckIn(ctx context.Context, staffID, sessionID int64, date, scannedAt time.Time, status string) error
-	CheckOut(ctx context.Context, staffID, sessionID int64, date, scannedAt time.Time) error
+	CheckIn(ctx context.Context, schoolID, staffID, sessionID int64, date, scannedAt time.Time, status string) error
+	CheckOut(ctx context.Context, schoolID, staffID, sessionID int64, date, scannedAt time.Time) error
 }

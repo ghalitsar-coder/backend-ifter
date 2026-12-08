@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/db"
@@ -30,12 +32,31 @@ func (r *PostgresRepository) FindByUsername(ctx context.Context, username string
 	return User{
 		ID:           row.ID,
 		SchoolID:     row.SchoolID,
+		AuthVersion:  row.AuthVersion,
 		Username:     row.Username,
 		PasswordHash: row.PasswordHash,
 		IsActive:     row.IsActive,
 		Nama:         row.Nama,
 		Roles:        row.Roles,
 	}, nil
+}
+
+func (r *PostgresRepository) FindSessionRoles(ctx context.Context, userID, schoolID, authVersion int64, tokenID uuid.UUID) ([]string, error) {
+	return r.queries.FindSessionRoles(ctx, db.FindSessionRolesParams{
+		UserID: userID, SchoolID: schoolID, AuthVersion: authVersion, TokenID: tokenID,
+	})
+}
+
+func (r *PostgresRepository) RevokeSessionToken(ctx context.Context, tokenID uuid.UUID, expiresAt time.Time) error {
+	return r.queries.RevokeSessionToken(ctx, db.RevokeSessionTokenParams{
+		TokenID: tokenID, ExpiresAt: expiresAt,
+	})
+}
+
+func (r *PostgresRepository) SetPassword(ctx context.Context, npsn, username, passwordHash string) (int64, error) {
+	return r.queries.ResetUserPassword(ctx, db.ResetUserPasswordParams{
+		Npsn: npsn, Username: username, PasswordHash: passwordHash,
+	})
 }
 
 func (r *PostgresRepository) RegisterSchoolAdmin(ctx context.Context, in RegisterInput, username, passwordHash string) (RegisterResult, error) {

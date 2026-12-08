@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -28,6 +29,10 @@ type recapPeriodRequest struct {
 	Year  int `json:"tahun" binding:"required"`
 }
 
+type verifyRecapRequest struct {
+	Revision string `json:"revision" binding:"required"`
+}
+
 func (h *recapHandler) GenerateStudentRecaps(c *gin.Context) {
 	_, schoolID, ok := recapActor(c)
 	if !ok {
@@ -47,7 +52,7 @@ func (h *recapHandler) GenerateStudentRecaps(c *gin.Context) {
 }
 
 func (h *recapHandler) ListStudentRecaps(c *gin.Context) {
-	_, schoolID, ok := recapActor(c)
+	userID, schoolID, ok := recapActor(c)
 	if !ok {
 		return
 	}
@@ -57,7 +62,7 @@ func (h *recapHandler) ListStudentRecaps(c *gin.Context) {
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_period", "bulan and tahun are required integers")
 		return
 	}
-	items, err := h.service.ListStudentRecaps(c.Request.Context(), schoolID, month, year)
+	items, err := h.service.ListStudentRecaps(c.Request.Context(), schoolID, month, year, recapReadScope(c, userID))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -67,7 +72,7 @@ func (h *recapHandler) ListStudentRecaps(c *gin.Context) {
 
 // ListStudentDailyAttendances returns the per-day attendance of one student for a period.
 func (h *recapHandler) ListStudentDailyAttendances(c *gin.Context) {
-	_, schoolID, ok := recapActor(c)
+	userID, schoolID, ok := recapActor(c)
 	if !ok {
 		return
 	}
@@ -82,7 +87,18 @@ func (h *recapHandler) ListStudentDailyAttendances(c *gin.Context) {
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_period", "bulan and tahun are required integers")
 		return
 	}
-	items, err := h.service.ListStudentDailyAttendances(c.Request.Context(), studentID, schoolID, month, year)
+	scope := recapReadScope(c, userID)
+	for key, dest := range map[string]**int64{"class_id": &scope.ClassID, "class_subject_id": &scope.ClassSubjectID} {
+		if raw, present := c.GetQuery(key); present {
+			id, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || id <= 0 {
+				h.writeError(c, recap.ErrInvalidID)
+				return
+			}
+			*dest = &id
+		}
+	}
+	items, err := h.service.ListStudentDailyAttendances(c.Request.Context(), studentID, schoolID, month, year, scope)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -100,7 +116,12 @@ func (h *recapHandler) VerifyStudentRecap(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, "invalid_id", "id must be a positive integer")
 		return
 	}
-	verified, err := h.service.VerifyStudentRecap(c.Request.Context(), id, schoolID, userID)
+	var req verifyRecapRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.writeError(c, recap.ErrInvalidRevision)
+		return
+	}
+	verified, err := h.service.VerifyStudentRecap(c.Request.Context(), id, schoolID, userID, req.Revision)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -155,7 +176,12 @@ func (h *recapHandler) VerifyStaffRecap(c *gin.Context) {
 		response.Error(c, http.StatusBadRequest, "invalid_id", "id must be a positive integer")
 		return
 	}
-	verified, err := h.service.VerifyStaffRecap(c.Request.Context(), id, schoolID, userID)
+	var req verifyRecapRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		h.writeError(c, recap.ErrInvalidRevision)
+		return
+	}
+	verified, err := h.service.VerifyStaffRecap(c.Request.Context(), id, schoolID, userID, req.Revision)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -181,6 +207,16 @@ func recapActor(c *gin.Context) (int64, int64, bool) {
 	return userID, claims.SchoolID, true
 }
 
+func recapReadScope(c *gin.Context, userID int64) recap.StudentReadScope {
+	claims, _ := middleware.CurrentClaims(c)
+	for _, role := range []string{"tu", "admin", "kepala_sekolah", "kepsek"} {
+		if slices.Contains(claims.Roles, role) {
+			return recap.StudentReadScope{}
+		}
+	}
+	return recap.StudentReadScope{TeacherUserID: &userID}
+}
+
 func (h *recapHandler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, recap.ErrForbidden):
@@ -189,10 +225,14 @@ func (h *recapHandler) writeError(c *gin.Context, err error) {
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_period", "bulan must be 1-12 and tahun must be a valid year")
 	case errors.Is(err, recap.ErrInvalidID):
 		response.Error(c, http.StatusBadRequest, "invalid_id", "id must be a positive integer")
+	case errors.Is(err, recap.ErrInvalidRevision):
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_revision", "a reviewed recap revision is required")
 	case errors.Is(err, recap.ErrNotFound), database.IsNotFound(err):
 		response.Error(c, http.StatusNotFound, "not_found", "student attendance recap not found")
 	case errors.Is(err, recap.ErrLocked):
 		response.Error(c, http.StatusConflict, "locked", "student attendance recap is already locked")
+	case errors.Is(err, recap.ErrStale):
+		response.Error(c, http.StatusConflict, "recap_stale", "review the current source and verify a completed period with finalized attendance")
 	default:
 		h.log.Error("student_recap_request_failed", "request_id", response.RequestID(c), "error", err)
 		response.Error(c, http.StatusInternalServerError, "internal_error", "internal server error")

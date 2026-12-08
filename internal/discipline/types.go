@@ -2,6 +2,7 @@ package discipline
 
 import (
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -15,6 +16,9 @@ var (
 	ErrInvalidStatus        = errors.New("invalid status")
 	ErrInvalidStudent       = errors.New("invalid student id")
 	ErrInvalidClass         = errors.New("invalid class id")
+	ErrInvalidInspection    = errors.New("inspection must match the school, class, and date")
+	ErrInvalidCheckedCount  = errors.New("checked count must cover students with violations")
+	ErrInspectionFollowup   = fmt.Errorf("inspection violation has a follow-up: %w", ErrConflict)
 	ErrInvalidDate          = errors.New("invalid date, expected YYYY-MM-DD")
 	ErrInvalidDateTime      = errors.New("invalid datetime, expected RFC3339 or YYYY-MM-DD HH:MM")
 	ErrInvalidPoints        = errors.New("points must be non-negative")
@@ -22,10 +26,10 @@ var (
 )
 
 const (
-	dateLayout         = "2006-01-02"
-	dateTimeMinLayout  = "2006-01-02T15:04"
-	dateTimeSpcLayout  = "2006-01-02 15:04"
-	dateTimeSecLayout  = "2006-01-02T15:04:05"
+	dateLayout        = "2006-01-02"
+	dateTimeMinLayout = "2006-01-02T15:04"
+	dateTimeSpcLayout = "2006-01-02 15:04"
+	dateTimeSecLayout = "2006-01-02T15:04:05"
 )
 
 // Date is a calendar date formatted as "YYYY-MM-DD".

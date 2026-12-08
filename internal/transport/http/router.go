@@ -30,6 +30,7 @@ type Deps struct {
 	Metrics      *metrics.Metrics
 	Readiness    Readiness
 	Tokens       middleware.TokenParser
+	Sessions     *auth.SessionService
 	Auth         *auth.LoginService
 	Register     *auth.RegisterService
 	Attendance   *attendance.Service
@@ -43,6 +44,7 @@ func New(d Deps) *gin.Engine {
 	gin.SetMode(ginMode(d.Config.App.Env))
 	r := gin.New()
 	r.HandleMethodNotAllowed = true
+	r.RemoteIPHeaders = []string{"X-Forwarded-For"}
 
 	if err := r.SetTrustedProxies(d.Config.HTTP.TrustedProxies); err != nil {
 		d.Logger.Warn("invalid_trusted_proxies", "error", err)
@@ -84,28 +86,36 @@ func New(d Deps) *gin.Engine {
 	})
 
 	v1 := r.Group("/v1")
-	v1.Use(
-		middleware.BodyLimit(d.Config.HTTP.MaxBodyBytes),
-		middleware.RateLimit(d.Config.HTTP.RateLimitRequests, d.Config.HTTP.RateLimitWindow),
-	)
-	v1.GET("/version", func(c *gin.Context) {
+	v1.Use(middleware.BodyLimit(d.Config.HTTP.MaxBodyBytes))
+	limit := d.Config.HTTP.RateLimitRequests
+	window := d.Config.HTTP.RateLimitWindow
+	v1.GET("/version", middleware.RateLimit(limit, window), func(c *gin.Context) {
 		response.JSON(c, http.StatusOK, gin.H{"version": d.Version})
 	})
 
 	// Public inside /v1, so the body limit and rate limit still apply but
 	// authentication does not.
+	h := newAuthHandler(d.Auth, d.Register, d.Sessions, d.Logger)
 	if d.Auth != nil {
-		h := newAuthHandler(d.Auth, d.Register, d.Logger)
-		v1.POST("/auth/login", h.Login)
+		v1.POST("/auth/login", middleware.RateLimit(limit, window), h.Login)
 		if d.Register != nil {
-			v1.POST("/auth/register", h.Register)
+			v1.POST("/auth/register", middleware.RateLimit(limit, window), h.Register)
 		}
 	}
 
-	// Secured group: every attendance and discipline route below requires a signed-in user.
-	if d.Tokens != nil {
+	// Secured routes validate the access token and the current account state.
+	hasAuthentication := d.Tokens != nil && d.Sessions != nil
+	authentication := []gin.HandlerFunc{
+		middleware.Authenticate(d.Tokens, d.Logger),
+		middleware.ValidateSession(d.Sessions, d.Logger),
+		middleware.RateLimitAccount(limit, window),
+	}
+	if hasAuthentication {
 		secured := v1.Group("")
-		secured.Use(middleware.Authenticate(d.Tokens, d.Logger))
+		secured.Use(authentication...)
+
+		secured.GET("/auth/session", h.Session)
+		secured.POST("/auth/logout", h.Logout)
 
 		if d.Attendance != nil {
 			attendanceHandler := newAttendanceHandler(d.Attendance, d.Logger)
@@ -157,26 +167,28 @@ func New(d Deps) *gin.Engine {
 			response.JSON(c, http.StatusOK, gin.H{"status": "ok"})
 		})
 	}
-	if d.Recaps != nil && d.Tokens != nil {
+	if d.Recaps != nil && hasAuthentication {
 		secured := v1.Group("")
-		secured.Use(middleware.Authenticate(d.Tokens, d.Logger))
+		secured.Use(authentication...)
 		recapHandler := newRecapHandler(d.Recaps, d.Logger)
 		// Teachers may read student monthly recaps for class history; generate/verify stay TU/admin.
-		readStudentRecaps := middleware.RequireRoles("guru", "tu", "admin")
+		readStudentRecaps := middleware.RequireRoles("guru", "tu", "admin", "kepala_sekolah", "kepsek")
+		readStaffRecaps := middleware.RequireRoles("tu", "admin", "kepala_sekolah", "kepsek")
 		tu := middleware.RequireRoles("tu", "admin")
 		secured.POST("/recaps/students", tu, recapHandler.GenerateStudentRecaps)
 		secured.GET("/recaps/students", readStudentRecaps, recapHandler.ListStudentRecaps)
 		secured.GET("/recaps/students/:id/daily", readStudentRecaps, recapHandler.ListStudentDailyAttendances)
 		secured.POST("/recaps/students/:id/verify", tu, recapHandler.VerifyStudentRecap)
 		secured.POST("/recaps/staff", tu, recapHandler.GenerateStaffRecaps)
-		secured.GET("/recaps/staff", tu, recapHandler.ListStaffRecaps)
+		secured.GET("/recaps/staff", readStaffRecaps, recapHandler.ListStaffRecaps)
 		secured.POST("/recaps/staff/:id/verify", tu, recapHandler.VerifyStaffRecap)
 	}
-	if d.QRAttendance != nil && d.Tokens != nil {
+	if d.QRAttendance != nil && hasAuthentication {
 		secured := v1.Group("")
-		secured.Use(middleware.Authenticate(d.Tokens, d.Logger))
+		secured.Use(authentication...)
 		qrHandler := newQRAttendanceHandler(d.QRAttendance, d.Logger)
 		tu := middleware.RequireRoles("tu")
+		secured.GET("/staff/qr-sessions/time-zone", tu, qrHandler.TimeZone)
 		secured.POST("/staff/qr-sessions", tu, qrHandler.CreateSession)
 		secured.GET("/staff/qr-sessions/active", tu, qrHandler.ActiveSession)
 		secured.GET("/staff/qr-sessions/:id/code", tu, qrHandler.CurrentCode)

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // The container's civil clock must not depend on system tzdata.
 
 	qrcode "github.com/skip2/go-qrcode"
 
@@ -27,11 +28,27 @@ func NewService(repo Repository) *Service {
 	return &Service{repo: repo, now: time.Now}
 }
 
-func (s *Service) ActiveSession(ctx context.Context, schoolID int64) (*Session, error) {
+func (s *Service) SchoolLocation(ctx context.Context, schoolID int64) (*time.Location, error) {
 	if schoolID <= 0 {
 		return nil, ErrForbidden
 	}
-	now := s.now()
+	zone, err := s.repo.SchoolTimeZone(ctx, schoolID)
+	if err != nil {
+		return nil, fmt.Errorf("read school time zone: %w", err)
+	}
+	location, err := time.LoadLocation(zone)
+	if err != nil {
+		return nil, fmt.Errorf("load school time zone: %w", err)
+	}
+	return location, nil
+}
+
+func (s *Service) ActiveSession(ctx context.Context, schoolID int64) (*Session, error) {
+	location, err := s.SchoolLocation(ctx, schoolID)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now().In(location)
 	date := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	session, err := s.repo.FindOpenSession(ctx, schoolID, date, now.Format("15:04:05"))
 	if database.IsNotFound(err) {
@@ -101,7 +118,11 @@ func (s *Service) CurrentCode(ctx context.Context, id, schoolID int64) (QRCode, 
 	if err != nil {
 		return QRCode{}, err
 	}
-	now := s.now()
+	location, err := s.SchoolLocation(ctx, schoolID)
+	if err != nil {
+		return QRCode{}, err
+	}
+	now := s.now().In(location)
 	if err := validateWindow(session, now); err != nil {
 		return QRCode{}, err
 	}
@@ -143,7 +164,11 @@ func (s *Service) Scan(ctx context.Context, input ScanInput) (ScanResult, error)
 	if !validSignature(session, slot, signature) {
 		return ScanResult{}, ErrInvalidCode
 	}
-	now := s.now()
+	location, err := s.SchoolLocation(ctx, input.SchoolID)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	now := s.now().In(location)
 	if err := validateWindow(session, now); err != nil {
 		return ScanResult{}, err
 	}
@@ -161,20 +186,20 @@ func (s *Service) Scan(ctx context.Context, input ScanInput) (ScanResult, error)
 		return ScanResult{}, fmt.Errorf("resolve scanning staff: %w", err)
 	}
 
-	date, _ := time.ParseInLocation(dateLayout, session.Date, now.Location())
-	result := ScanResult{StaffID: staffID, Type: session.Type, Date: session.Date, ScannedAt: now}
+	date := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	result := ScanResult{StaffID: staffID, Type: session.Type, Date: session.Date, ScannedAt: now, TimeZone: location.String()}
 	if session.Type == "masuk" {
 		result.Status = "hadir"
 		if session.LateAfter != nil && now.Format("15:04:05") >= *session.LateAfter {
 			result.Status = "terlambat"
 		}
-		err = s.repo.CheckIn(ctx, staffID, session.ID, date, now, result.Status)
+		err = s.repo.CheckIn(ctx, input.SchoolID, staffID, session.ID, date, now, result.Status)
 		if database.IsNotFound(err) {
 			return ScanResult{}, ErrAlreadyScanned
 		}
 	} else {
 		result.Status = "pulang"
-		err = s.repo.CheckOut(ctx, staffID, session.ID, date, now)
+		err = s.repo.CheckOut(ctx, input.SchoolID, staffID, session.ID, date, now)
 		if database.IsNotFound(err) {
 			return ScanResult{}, ErrCheckInRequired
 		}

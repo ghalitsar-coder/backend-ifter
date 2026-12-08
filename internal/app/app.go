@@ -45,17 +45,13 @@ func Run(ctx context.Context) error {
 	m.RegisterDBPool(pool)
 
 	recapService := recap.NewService(recap.NewPostgresRepository(pool))
-	attendanceService := attendance.NewService(attendance.NewPostgresRepository(pool)).
-		WithRecapRefresher(func(ctx context.Context, schoolID int64, month, year int) error {
-			_, err := recapService.GenerateStudentRecaps(ctx, schoolID, month, year)
-			return err
-		})
+	attendanceService := attendance.NewService(attendance.NewPostgresRepository(pool))
 	disciplineService := discipline.NewService(discipline.NewPostgresRepository(pool))
 	qrAttendanceService := qrattendance.NewService(qrattendance.NewPostgresRepository(pool))
 	tokens := auth.NewTokenService(cfg.Auth)
 	authRepo := auth.NewPostgresRepository(pool)
-	loginService := auth.NewLoginService(authRepo, tokens, cfg.Auth.AccessTokenTTL)
-	registerService := auth.NewRegisterService(authRepo, tokens, cfg.Auth.AccessTokenTTL)
+	loginService := auth.NewLoginService(authRepo, tokens)
+	registerService := auth.NewRegisterService(authRepo, tokens)
 
 	handler := httptransport.New(httptransport.Deps{
 		Config:       cfg,
@@ -63,6 +59,7 @@ func Run(ctx context.Context) error {
 		Metrics:      m,
 		Readiness:    pool,
 		Tokens:       tokens,
+		Sessions:     auth.NewSessionService(authRepo),
 		Auth:         loginService,
 		Register:     registerService,
 		Attendance:   attendanceService,

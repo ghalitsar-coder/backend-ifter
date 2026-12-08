@@ -51,11 +51,10 @@ type RegisterRepository interface {
 type RegisterService struct {
 	repo   RegisterRepository
 	tokens *TokenService
-	ttl    time.Duration
 }
 
-func NewRegisterService(repo RegisterRepository, tokens *TokenService, ttl time.Duration) *RegisterService {
-	return &RegisterService{repo: repo, tokens: tokens, ttl: ttl}
+func NewRegisterService(repo RegisterRepository, tokens *TokenService) *RegisterService {
+	return &RegisterService{repo: repo, tokens: tokens}
 }
 
 // Register creates the school and its first admin, then returns a login token
@@ -84,14 +83,14 @@ func (s *RegisterService) Register(ctx context.Context, in RegisterInput) (Login
 		return LoginResult{}, fmt.Errorf("register school admin: %w", err)
 	}
 
-	token, err := s.tokens.Issue(strconv.FormatInt(created.UserID, 10), []string{"admin"}, created.SchoolID)
+	token, expiresAt, err := s.tokens.issue(strconv.FormatInt(created.UserID, 10), []string{"admin"}, created.SchoolID, initialAuthVersion)
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("issue access token: %w", err)
 	}
 
 	return LoginResult{
 		Token:     token,
-		ExpiresAt: time.Now().Add(s.ttl).UTC().Format(time.RFC3339),
+		ExpiresAt: expiresAt.UTC().Format(time.RFC3339),
 		UserID:    created.UserID,
 		Username:  created.Username,
 		Nama:      in.AdminName,

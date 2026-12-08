@@ -45,7 +45,8 @@ services:
       APP_DB_USER: app
       APP_DB_PASSWORD: app
       APP_DB_NAME: app
-      APP_AUTH_JWT_SECRET: ${APP_AUTH_JWT_SECRET:-change-me-to-at-least-32-characters-long}
+      APP_AUTH_JWT_SECRET: ${APP_AUTH_JWT_SECRET:-}
+      APP_AUTH_ACCESS_TOKEN_TTL: ${APP_AUTH_ACCESS_TOKEN_TTL:-15m}
       APP_LOG_FORMAT: json
     ports:
       - "8080:8080"

@@ -52,7 +52,7 @@ func validRegistration() RegisterInput {
 func TestRegisterCreatesAdminSession(t *testing.T) {
 	repo := &fakeRegisterRepository{created: RegisterResult{UserID: 7, SchoolID: 2, Username: "admin@sekolah.sch.id"}}
 	tokens := testRegisterTokens()
-	svc := NewRegisterService(repo, tokens, time.Hour)
+	svc := NewRegisterService(repo, tokens)
 
 	result, err := svc.Register(context.Background(), validRegistration())
 	if err != nil {
@@ -100,7 +100,7 @@ func TestRegisterValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &fakeRegisterRepository{}
-			svc := NewRegisterService(repo, testRegisterTokens(), time.Hour)
+			svc := NewRegisterService(repo, testRegisterTokens())
 
 			in := validRegistration()
 			tt.mutate(&in)
@@ -127,7 +127,7 @@ func TestRegisterMapsDuplicateConstraints(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.constraint, func(t *testing.T) {
 			repo := &fakeRegisterRepository{err: &pgconn.PgError{Code: "23505", ConstraintName: tt.constraint}}
-			svc := NewRegisterService(repo, testRegisterTokens(), time.Hour)
+			svc := NewRegisterService(repo, testRegisterTokens())
 
 			if _, err := svc.Register(context.Background(), validRegistration()); !errors.Is(err, tt.want) {
 				t.Fatalf("Register() error = %v, want %v", err, tt.want)

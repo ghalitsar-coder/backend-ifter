@@ -32,7 +32,7 @@ log:
   format: json
 
 auth:
-  jwt_secret: change-me-to-at-least-32-characters-long
+  jwt_secret: ""
   jwt_issuer: backend-skeleton
   jwt_audience: backend-skeleton-api
   access_token_ttl: 15m

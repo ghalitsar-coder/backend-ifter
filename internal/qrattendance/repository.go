@@ -2,20 +2,28 @@ package qrattendance
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/db"
+	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
 )
 
 type PostgresRepository struct {
+	pool    *pgxpool.Pool
 	queries *db.Queries
 }
 
 func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
-	return &PostgresRepository{queries: db.New(pool)}
+	return &PostgresRepository{pool: pool, queries: db.New(pool)}
+}
+
+func (r *PostgresRepository) SchoolTimeZone(ctx context.Context, schoolID int64) (string, error) {
+	return r.queries.SchoolQRTimeZone(ctx, schoolID)
 }
 
 func (r *PostgresRepository) FindOpenSession(ctx context.Context, schoolID int64, date time.Time, clock string) (SessionRecord, error) {
@@ -79,20 +87,60 @@ func (r *PostgresRepository) FindActiveStaff(ctx context.Context, userID, school
 	})
 }
 
-func (r *PostgresRepository) CheckIn(ctx context.Context, staffID, sessionID int64, date, scannedAt time.Time, status string) error {
-	_, err := r.queries.RecordStaffCheckIn(ctx, db.RecordStaffCheckInParams{
-		StaffID: staffID, SessionID: &sessionID, Tanggal: date,
-		ScannedAt: pgtype.Timestamptz{Time: scannedAt, Valid: true}, Status: status,
+func (r *PostgresRepository) CheckIn(ctx context.Context, schoolID, staffID, sessionID int64, date, scannedAt time.Time, status string) error {
+	target := db.LockQRScanTargetParams{
+		SchoolID: schoolID, StaffID: staffID, SessionID: sessionID, Tanggal: date, TipeSesi: "masuk",
+	}
+	return r.recordScan(ctx, target, func(q *db.Queries) error {
+		_, err := q.RecordStaffCheckIn(ctx, db.RecordStaffCheckInParams{
+			StaffID: staffID, SessionID: &sessionID, Tanggal: date,
+			ScannedAt: pgtype.Timestamptz{Time: scannedAt, Valid: true}, Status: status,
+		})
+		return err
 	})
-	return err
 }
 
-func (r *PostgresRepository) CheckOut(ctx context.Context, staffID, sessionID int64, date, scannedAt time.Time) error {
-	_, err := r.queries.RecordStaffCheckOut(ctx, db.RecordStaffCheckOutParams{
-		SessionID: &sessionID, ScannedAt: pgtype.Timestamptz{Time: scannedAt, Valid: true},
-		StaffID: staffID, Tanggal: date,
+func (r *PostgresRepository) CheckOut(ctx context.Context, schoolID, staffID, sessionID int64, date, scannedAt time.Time) error {
+	target := db.LockQRScanTargetParams{
+		SchoolID: schoolID, StaffID: staffID, SessionID: sessionID, Tanggal: date, TipeSesi: "pulang",
+	}
+	return r.recordScan(ctx, target, func(q *db.Queries) error {
+		_, err := q.RecordStaffCheckOut(ctx, db.RecordStaffCheckOutParams{
+			SessionID: &sessionID, ScannedAt: pgtype.Timestamptz{Time: scannedAt, Valid: true},
+			StaffID: staffID, Tanggal: date,
+		})
+		return err
 	})
-	return err
+}
+
+func (r *PostgresRepository) recordScan(ctx context.Context, target db.LockQRScanTargetParams, write func(*db.Queries) error) error {
+	return database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		q := r.queries.WithTx(tx)
+		// Recap verification takes the same lock before reading its source rows.
+		if _, err := q.LockRecapSchool(ctx, target.SchoolID); err != nil {
+			return err
+		}
+		status, err := q.LockQRScanTarget(ctx, target)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrForbidden
+		}
+		if err != nil {
+			return err
+		}
+		if status != "aktif" {
+			return ErrSessionClosed
+		}
+		locked, err := q.StaffQRPeriodLocked(ctx, db.StaffQRPeriodLockedParams{
+			SchoolID: target.SchoolID, StaffID: target.StaffID, Tanggal: target.Tanggal,
+		})
+		if err != nil {
+			return err
+		}
+		if locked {
+			return ErrPeriodLocked
+		}
+		return write(q)
+	})
 }
 
 func optionalString(value string) *string {

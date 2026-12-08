@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -12,6 +13,105 @@ import (
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
 )
+
+func TestPostgresRevokesSessionsAfterAccountChanges(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect database: %v", err)
+	}
+	t.Cleanup(pool.Close)
+
+	suffix := time.Now().UnixNano() % 100000000
+	input := RegisterInput{
+		SchoolName: "Auth integration school",
+		NPSN:       fmt.Sprintf("%08d", suffix),
+		Jenjang:    "SD",
+		AdminName:  "Auth integration admin",
+		Email:      fmt.Sprintf("auth%d@sekolah.test", suffix),
+		Phone:      "081234567890",
+		Password:   "initial-test-password",
+	}
+	repo := NewPostgresRepository(pool)
+	tokens := newTestService(time.Minute)
+	sessions := NewSessionService(repo)
+	login := NewLoginService(repo, tokens)
+	registered, err := NewRegisterService(repo, tokens).Register(ctx, input)
+	if err != nil {
+		t.Fatalf("register school: %v", err)
+	}
+	registrationClaims, err := tokens.Parse(registered.Token)
+	if err != nil {
+		t.Fatalf("parse registration token: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `DELETE FROM revoked_access_tokens WHERE token_id = $1::uuid`, registrationClaims.ID)
+		_, _ = pool.Exec(ctx, `DELETE FROM staff WHERE user_id = $1`, registered.UserID)
+		_, _ = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, registered.UserID)
+		_, _ = pool.Exec(ctx, `DELETE FROM schools WHERE id = $1`, registrationClaims.SchoolID)
+	})
+
+	expectSession := func(raw string, want error) {
+		t.Helper()
+		claims, err := tokens.Parse(raw)
+		if err != nil {
+			t.Fatalf("parse token: %v", err)
+		}
+		if err := sessions.Validate(ctx, claims); !errors.Is(err, want) {
+			t.Fatalf("validate session = %v, want %v", err, want)
+		}
+	}
+	signIn := func(password string) string {
+		t.Helper()
+		result, err := login.Login(ctx, input.Email, password)
+		if err != nil {
+			t.Fatalf("login: %v", err)
+		}
+		return result.Token
+	}
+	updateRoles := func(query string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, registered.UserID); err != nil {
+			t.Fatalf("change account state: %v", err)
+		}
+	}
+
+	expectSession(registered.Token, nil)
+	otherSession := signIn(input.Password)
+	if err := sessions.Revoke(ctx, registrationClaims); err != nil {
+		t.Fatalf("logout: %v", err)
+	}
+	expectSession(registered.Token, ErrInvalidToken)
+	expectSession(otherSession, nil)
+
+	updateRoles(`UPDATE users SET is_active = FALSE WHERE id = $1`)
+	expectSession(otherSession, ErrInvalidToken)
+	updateRoles(`UPDATE users SET is_active = TRUE WHERE id = $1`)
+	expectSession(otherSession, ErrInvalidToken)
+
+	beforeRoleChange := signIn(input.Password)
+	updateRoles(`DELETE FROM user_roles WHERE user_id = $1`)
+	updateRoles(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE kode = 'admin'`)
+	expectSession(beforeRoleChange, ErrInvalidToken)
+
+	beforeReset := signIn(input.Password)
+	const newPassword = "replacement-test-password"
+	if err := ResetPassword(ctx, repo, input.NPSN, input.Email, newPassword); err != nil {
+		t.Fatalf("password reset: %v", err)
+	}
+	expectSession(beforeReset, ErrInvalidToken)
+	if _, err := login.Login(ctx, input.Email, input.Password); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("login with old password error = %v", err)
+	}
+	expectSession(signIn(newPassword), nil)
+}
 
 // Runs only when TEST_DATABASE_URL points at a migrated database with the demo
 // seed loaded (db/seed/demo.sql). Locally:

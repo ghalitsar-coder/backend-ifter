@@ -16,14 +16,13 @@ type fakeRepository struct {
 	createFn  func(ctx context.Context, classID, recordedBy int64, subjectID *int64, tanggal time.Time) (Session, error)
 	getFn     func(ctx context.Context, id, schoolID int64) (Session, error)
 	listFn    func(ctx context.Context, sessionID, classID int64) ([]Attendance, error)
-	countFn   func(ctx context.Context, classID int64, studentIDs []int64) (int64, error)
 	recordFn  func(ctx context.Context, sessionID int64, attendances []AttendanceInput) error
 	lockFn    func(ctx context.Context, id int64) (Session, error)
 	classesFn func(ctx context.Context, schoolID int64) ([]Class, error)
 	canCalled bool
 }
 
-func (f *fakeRepository) StaffIDByUserID(ctx context.Context, userID int64) (int64, error) {
+func (f *fakeRepository) StaffIDByUserID(ctx context.Context, userID, _ int64) (int64, error) {
 	return f.staffFn(ctx, userID)
 }
 
@@ -36,7 +35,7 @@ func (f *fakeRepository) ClassInSchool(ctx context.Context, classID, schoolID in
 	return f.classFn(ctx, classID, schoolID)
 }
 
-func (f *fakeRepository) CreateSession(ctx context.Context, classID, recordedBy int64, subjectID *int64, tanggal time.Time) (Session, error) {
+func (f *fakeRepository) CreateSession(ctx context.Context, classID, recordedBy, _ int64, subjectID *int64, tanggal time.Time) (Session, error) {
 	return f.createFn(ctx, classID, recordedBy, subjectID, tanggal)
 }
 
@@ -44,23 +43,22 @@ func (f *fakeRepository) GetSession(ctx context.Context, id, schoolID int64) (Se
 	return f.getFn(ctx, id, schoolID)
 }
 
-func (f *fakeRepository) ListAttendances(ctx context.Context, sessionID, classID int64) ([]Attendance, error) {
-	return f.listFn(ctx, sessionID, classID)
+func (f *fakeRepository) ListAttendances(ctx context.Context, sessionID, schoolID int64) ([]Attendance, error) {
+	return f.listFn(ctx, sessionID, schoolID)
 }
 
-func (f *fakeRepository) CountEnrolledStudents(ctx context.Context, classID int64, studentIDs []int64) (int64, error) {
-	return f.countFn(ctx, classID, studentIDs)
+func (f *fakeRepository) RecordAttendances(ctx context.Context, _ int64, session Session, attendances []AttendanceInput) ([]Attendance, error) {
+	if err := f.recordFn(ctx, session.ID, attendances); err != nil {
+		return nil, err
+	}
+	return f.listFn(ctx, session.ID, session.ClassID)
 }
 
-func (f *fakeRepository) RecordAttendances(ctx context.Context, sessionID int64, attendances []AttendanceInput) error {
-	return f.recordFn(ctx, sessionID, attendances)
+func (f *fakeRepository) LockSession(ctx context.Context, _ int64, session Session) (Session, error) {
+	return f.lockFn(ctx, session.ID)
 }
 
-func (f *fakeRepository) LockSession(ctx context.Context, id int64) (Session, error) {
-	return f.lockFn(ctx, id)
-}
-
-func (f *fakeRepository) ListClasses(ctx context.Context, schoolID int64) ([]Class, error) {
+func (f *fakeRepository) ListClasses(ctx context.Context, schoolID int64, _ *int64) ([]Class, error) {
 	return f.classesFn(ctx, schoolID)
 }
 
@@ -73,7 +71,7 @@ func TestCreateSessionValidatesInputBeforeRepository(t *testing.T) {
 		{ClassID: 1, Tanggal: "24-10-2026"},
 	}
 	for _, in := range tests {
-		if _, err := svc.CreateSession(context.Background(), Actor{UserID: 1, SchoolID: 1}, in); !errors.Is(err, ErrInvalidClass) &&
+		if _, err := svc.CreateSession(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, in); !errors.Is(err, ErrInvalidClass) &&
 			!errors.Is(err, ErrInvalidSubject) && !errors.Is(err, ErrInvalidDate) {
 			t.Errorf("CreateSession(%+v) error = %v, want a validation error", in, err)
 		}
@@ -85,9 +83,22 @@ func TestCreateSessionRequiresLinkedStaff(t *testing.T) {
 		staffFn: func(context.Context, int64) (int64, error) { return 0, pgx.ErrNoRows },
 	})
 
-	_, err := svc.CreateSession(context.Background(), Actor{UserID: 9, SchoolID: 1}, CreateSessionInput{ClassID: 1, Tanggal: "2026-10-24"})
+	_, err := svc.CreateSession(context.Background(), Actor{UserID: 9, SchoolID: 1, Teacher: true}, CreateSessionInput{ClassID: 1, Tanggal: "2026-10-24"})
 	if !errors.Is(err, ErrNotStaff) {
 		t.Fatalf("error = %v, want ErrNotStaff", err)
+	}
+}
+
+func TestCreateSessionRejectsAReader(t *testing.T) {
+	svc := NewService(&fakeRepository{
+		staffFn: func(context.Context, int64) (int64, error) {
+			t.Fatal("reader must not reach attendance writes")
+			return 0, nil
+		},
+	})
+	input := CreateSessionInput{ClassID: 1, Tanggal: "2026-10-24"}
+	if _, err := svc.CreateSession(context.Background(), Actor{UserID: 1, SchoolID: 1}, input); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("CreateSession(reader) error = %v, want forbidden", err)
 	}
 }
 
@@ -97,7 +108,7 @@ func TestCreateSessionEnforcesTeacherOwnership(t *testing.T) {
 		canFn:   func(context.Context, int64, int64, int64, *int64) (bool, error) { return false, nil },
 	})
 
-	_, err := svc.CreateSession(context.Background(), Actor{UserID: 1, SchoolID: 1}, CreateSessionInput{ClassID: 2, Tanggal: "2026-10-24"})
+	_, err := svc.CreateSession(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, CreateSessionInput{ClassID: 2, Tanggal: "2026-10-24"})
 	if !errors.Is(err, ErrForbidden) {
 		t.Fatalf("error = %v, want ErrForbidden", err)
 	}
@@ -142,7 +153,7 @@ func TestCreateSessionPassesSubject(t *testing.T) {
 		},
 	})
 
-	if _, err := svc.CreateSession(context.Background(), Actor{UserID: 1, SchoolID: 1}, CreateSessionInput{ClassID: 2, ClassSubjectID: &subjectID, Tanggal: "2026-10-24"}); err != nil {
+	if _, err := svc.CreateSession(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, CreateSessionInput{ClassID: 2, ClassSubjectID: &subjectID, Tanggal: "2026-10-24"}); err != nil {
 		t.Fatalf("CreateSession() error = %v", err)
 	}
 	if got == nil || *got != subjectID {
@@ -156,14 +167,38 @@ func TestRecordValidatesEntries(t *testing.T) {
 		nil,
 		{{StudentID: 1, Status: "bolos"}},
 		{{StudentID: 0, Status: "hadir"}},
-		{{StudentID: 1, Status: "hadir"}, {StudentID: 1, Status: "izin"}},
+		{{StudentID: 1, Status: "hadir", Revision: ptr(int64(0))}, {StudentID: 1, Status: "izin", Revision: ptr(int64(0))}},
 	}
 	for _, entries := range tests {
-		_, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1}, RecordInput{SessionID: 1, Attendances: entries})
+		_, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, RecordInput{SessionID: 1, Attendances: entries})
 		if !errors.Is(err, ErrEmptyAttendances) && !errors.Is(err, ErrInvalidStatus) &&
 			!errors.Is(err, ErrInvalidStudent) && !errors.Is(err, ErrDuplicateStudent) {
 			t.Errorf("Record(%+v) error = %v, want a validation error", entries, err)
 		}
+	}
+}
+
+func TestRecordRequiresRevision(t *testing.T) {
+	svc := NewService(&fakeRepository{})
+	for _, revision := range []*int64{nil, ptr(int64(-1))} {
+		in := RecordInput{SessionID: 1, Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir", Revision: revision}}}
+		if _, err := svc.Record(context.Background(), Actor{SchoolID: 1, Teacher: true}, in); !errors.Is(err, ErrInvalidRevision) {
+			t.Fatalf("Record() with revision %v error = %v, want ErrInvalidRevision", revision, err)
+		}
+	}
+}
+
+func TestGetSessionRejectsOutsideAssignment(t *testing.T) {
+	svc := NewService(&fakeRepository{
+		getFn:   func(context.Context, int64, int64) (Session, error) { return Session{ClassID: 1}, nil },
+		staffFn: func(context.Context, int64) (int64, error) { return 2, nil },
+		canFn:   func(context.Context, int64, int64, int64, *int64) (bool, error) { return false, nil },
+	})
+	if _, err := svc.GetSession(context.Background(), Actor{SchoolID: 1, Teacher: true}, 1); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("GetSession() outside assignment error = %v, want ErrForbidden", err)
+	}
+	if _, err := svc.GetSession(context.Background(), Actor{SchoolID: 1, ClassDirectory: true}, 1); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("GetSession() by directory-only role error = %v, want ErrForbidden", err)
 	}
 }
 
@@ -172,8 +207,8 @@ func TestRecordMapsNotFoundAndLocked(t *testing.T) {
 		staffFn: func(context.Context, int64) (int64, error) { return 5, nil },
 		getFn:   func(context.Context, int64, int64) (Session, error) { return Session{}, pgx.ErrNoRows },
 	})
-	in := RecordInput{SessionID: 1, Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir"}}}
-	if _, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1}, in); !errors.Is(err, ErrNotFound) {
+	in := RecordInput{SessionID: 1, Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir", Revision: ptr(int64(0))}}}
+	if _, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, in); !errors.Is(err, ErrNotFound) {
 		t.Errorf("missing session error = %v, want ErrNotFound", err)
 	}
 
@@ -182,22 +217,22 @@ func TestRecordMapsNotFoundAndLocked(t *testing.T) {
 		getFn:   func(context.Context, int64, int64) (Session, error) { return Session{ID: 1, IsLocked: true}, nil },
 		canFn:   func(context.Context, int64, int64, int64, *int64) (bool, error) { return true, nil },
 	})
-	if _, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1}, in); !errors.Is(err, ErrLocked) {
+	if _, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, in); !errors.Is(err, ErrLocked) {
 		t.Errorf("locked session error = %v, want ErrLocked", err)
 	}
 }
 
 func TestRecordRejectsUnenrolledStudent(t *testing.T) {
 	svc := NewService(&fakeRepository{
-		staffFn: func(context.Context, int64) (int64, error) { return 5, nil },
-		getFn:   func(context.Context, int64, int64) (Session, error) { return Session{ID: 1, ClassID: 2}, nil },
-		canFn:   func(context.Context, int64, int64, int64, *int64) (bool, error) { return true, nil },
-		countFn: func(context.Context, int64, []int64) (int64, error) { return 0, nil },
+		staffFn:  func(context.Context, int64) (int64, error) { return 5, nil },
+		getFn:    func(context.Context, int64, int64) (Session, error) { return Session{ID: 1, ClassID: 2}, nil },
+		canFn:    func(context.Context, int64, int64, int64, *int64) (bool, error) { return true, nil },
+		recordFn: func(context.Context, int64, []AttendanceInput) error { return ErrStudentNotEnrolled },
 	})
 
-	_, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1}, RecordInput{
+	_, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, RecordInput{
 		SessionID:   1,
-		Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir"}},
+		Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir", Revision: ptr(int64(0))}},
 	})
 	if !errors.Is(err, ErrStudentNotEnrolled) {
 		t.Fatalf("error = %v, want ErrStudentNotEnrolled", err)
@@ -210,7 +245,6 @@ func TestRecordStoresAndReturnsRoster(t *testing.T) {
 		staffFn: func(context.Context, int64) (int64, error) { return 5, nil },
 		getFn:   func(context.Context, int64, int64) (Session, error) { return Session{ID: 1, ClassID: 2}, nil },
 		canFn:   func(context.Context, int64, int64, int64, *int64) (bool, error) { return true, nil },
-		countFn: func(context.Context, int64, []int64) (int64, error) { return 1, nil },
 		recordFn: func(_ context.Context, _ int64, entries []AttendanceInput) error {
 			stored = entries
 			return nil
@@ -221,9 +255,9 @@ func TestRecordStoresAndReturnsRoster(t *testing.T) {
 		},
 	})
 
-	detail, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1}, RecordInput{
+	detail, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, RecordInput{
 		SessionID:   1,
-		Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir"}},
+		Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir", Revision: ptr(int64(0))}},
 	})
 	if err != nil {
 		t.Fatalf("Record() error = %v", err)
@@ -243,7 +277,7 @@ func TestLockRequiresOwnership(t *testing.T) {
 		canFn:   func(context.Context, int64, int64, int64, *int64) (bool, error) { return false, nil },
 	})
 
-	if _, err := svc.Lock(context.Background(), Actor{UserID: 1, SchoolID: 1}, 1); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.Lock(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, 1); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("error = %v, want ErrForbidden", err)
 	}
 }
@@ -258,7 +292,7 @@ func TestGetSessionReturnsRoster(t *testing.T) {
 		},
 	})
 
-	detail, err := svc.GetSession(context.Background(), 1, 1)
+	detail, err := svc.GetSession(context.Background(), Actor{SchoolID: 1, ReadSchool: true}, 1)
 	if err != nil {
 		t.Fatalf("GetSession() error = %v", err)
 	}
@@ -271,7 +305,7 @@ func TestGetSessionMapsNotFound(t *testing.T) {
 	svc := NewService(&fakeRepository{
 		getFn: func(context.Context, int64, int64) (Session, error) { return Session{}, pgx.ErrNoRows },
 	})
-	if _, err := svc.GetSession(context.Background(), 1, 1); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.GetSession(context.Background(), Actor{SchoolID: 1, ReadSchool: true}, 1); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("error = %v, want ErrNotFound", err)
 	}
 }
@@ -286,7 +320,7 @@ func TestLockReturnsLockedSession(t *testing.T) {
 		},
 	})
 
-	locked, err := svc.Lock(context.Background(), Actor{UserID: 1, SchoolID: 1}, 1)
+	locked, err := svc.Lock(context.Background(), Actor{UserID: 1, SchoolID: 1, Teacher: true}, 1)
 	if err != nil {
 		t.Fatalf("Lock() error = %v", err)
 	}
@@ -303,7 +337,7 @@ func TestListClassesReturnsRepositoryRows(t *testing.T) {
 		},
 	})
 
-	classes, err := svc.ListClasses(context.Background(), 1)
+	classes, err := svc.ListClasses(context.Background(), Actor{SchoolID: 1, ReadSchool: true})
 	if err != nil {
 		t.Fatalf("ListClasses() error = %v", err)
 	}
@@ -313,59 +347,3 @@ func TestListClassesReturnsRepositoryRows(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
-
-func TestRecordRegeneratesMonthlyRecap(t *testing.T) {
-	var gotSchool int64
-	var gotMonth, gotYear int
-	tanggal := time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC)
-	svc := NewService(&fakeRepository{
-		staffFn: func(context.Context, int64) (int64, error) { return 5, nil },
-		getFn: func(context.Context, int64, int64) (Session, error) {
-			return Session{ID: 1, ClassID: 2, Tanggal: Date(tanggal)}, nil
-		},
-		canFn:    func(context.Context, int64, int64, int64, *int64) (bool, error) { return true, nil },
-		countFn:  func(context.Context, int64, []int64) (int64, error) { return 1, nil },
-		recordFn: func(context.Context, int64, []AttendanceInput) error { return nil },
-		listFn:   func(context.Context, int64, int64) ([]Attendance, error) { return nil, nil },
-	}).WithRecapRefresher(func(_ context.Context, schoolID int64, month, year int) error {
-		gotSchool, gotMonth, gotYear = schoolID, month, year
-		return nil
-	})
-
-	_, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 7}, RecordInput{
-		SessionID:   1,
-		Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir"}},
-	})
-	if err != nil {
-		t.Fatalf("Record() error = %v", err)
-	}
-	if gotSchool != 7 || gotMonth != 10 || gotYear != 2026 {
-		t.Fatalf("recap refresh scope = %d/%d/%d, want 7/10/2026", gotSchool, gotMonth, gotYear)
-	}
-}
-
-func TestRecordSucceedsWhenRecapRefreshFails(t *testing.T) {
-	svc := NewService(&fakeRepository{
-		staffFn:  func(context.Context, int64) (int64, error) { return 5, nil },
-		getFn:    func(context.Context, int64, int64) (Session, error) { return Session{ID: 1, ClassID: 2}, nil },
-		canFn:    func(context.Context, int64, int64, int64, *int64) (bool, error) { return true, nil },
-		countFn:  func(context.Context, int64, []int64) (int64, error) { return 1, nil },
-		recordFn: func(context.Context, int64, []AttendanceInput) error { return nil },
-		listFn: func(context.Context, int64, int64) ([]Attendance, error) {
-			return []Attendance{{StudentID: 1, Nama: "Aisyah"}}, nil
-		},
-	}).WithRecapRefresher(func(context.Context, int64, int, int) error {
-		return errors.New("recap sweep failed")
-	})
-
-	detail, err := svc.Record(context.Background(), Actor{UserID: 1, SchoolID: 1}, RecordInput{
-		SessionID:   1,
-		Attendances: []AttendanceInput{{StudentID: 1, Status: "hadir"}},
-	})
-	if err != nil {
-		t.Fatalf("Record() error = %v, want nil because attendance is already committed", err)
-	}
-	if len(detail.Attendances) != 1 {
-		t.Fatalf("detail = %+v, want one roster row", detail)
-	}
-}

@@ -10,6 +10,7 @@ import (
 )
 
 type fakeRepository struct {
+	timeZone   string
 	findOpenFn func(context.Context, int64, time.Time, string) (SessionRecord, error)
 	createFn   func(context.Context, int64, int64, string, CreateSessionInput, time.Time, string, string, *string) (SessionRecord, error)
 	getFn      func(context.Context, int64, int64) (SessionRecord, error)
@@ -19,21 +20,28 @@ type fakeRepository struct {
 	checkOutFn func(context.Context, int64, int64, time.Time, time.Time) error
 }
 
+func (f fakeRepository) SchoolTimeZone(context.Context, int64) (string, error) {
+	if f.timeZone == "" {
+		return "Asia/Jakarta", nil
+	}
+	return f.timeZone, nil
+}
+
 func (f fakeRepository) FindOpenSession(ctx context.Context, schoolID int64, date time.Time, clock string) (SessionRecord, error) {
 	return f.findOpenFn(ctx, schoolID, date, clock)
 }
 
-func TestActiveSessionUsesSchoolAndLocalClock(t *testing.T) {
-	now := time.Date(2026, 11, 19, 7, 30, 0, 0, time.FixedZone("WIB", 7*60*60))
+func TestActiveSessionUsesSchoolClockAcrossUTCMidnight(t *testing.T) {
+	now := time.Date(2026, 11, 18, 17, 30, 0, 0, time.UTC)
 	svc := NewService(fakeRepository{
 		findOpenFn: func(_ context.Context, schoolID int64, date time.Time, clock string) (SessionRecord, error) {
-			if schoolID != 2 || date.Format(dateLayout) != "2026-11-19" || clock != "07:30:00" {
+			if schoolID != 2 || date.Format(dateLayout) != "2026-11-19" || clock != "00:30:00" {
 				t.Fatalf("lookup = school %d/date %s/clock %s", schoolID, date, clock)
 			}
 			return SessionRecord{Session: Session{ID: 9, Status: "aktif"}, TokenSecret: "hidden"}, nil
 		},
 	})
-	svc.now = func() time.Time { return now }
+	svc.now = func() time.Time { return now.UTC() }
 	session, err := svc.ActiveSession(context.Background(), 2)
 	if err != nil || session == nil || session.ID != 9 {
 		t.Fatalf("ActiveSession() = %+v, %v", session, err)
@@ -49,6 +57,22 @@ func TestActiveSessionReturnsNilWithoutOpenSession(t *testing.T) {
 	session, err := svc.ActiveSession(context.Background(), 1)
 	if session != nil || err != nil {
 		t.Fatalf("ActiveSession() = %+v, %v; want nil, nil", session, err)
+	}
+}
+
+func TestSchoolClockUsesConfiguredIANAZone(t *testing.T) {
+	svc := NewService(fakeRepository{
+		timeZone: "Asia/Makassar",
+		findOpenFn: func(_ context.Context, _ int64, date time.Time, clock string) (SessionRecord, error) {
+			if date.Format(dateLayout) != "2026-11-19" || clock != "00:30:00" {
+				t.Fatalf("school date and clock = %s %s", date.Format(dateLayout), clock)
+			}
+			return SessionRecord{}, pgx.ErrNoRows
+		},
+	})
+	svc.now = func() time.Time { return time.Date(2026, 11, 18, 16, 30, 0, 0, time.UTC) }
+	if _, err := svc.ActiveSession(context.Background(), 2); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -68,11 +92,11 @@ func (f fakeRepository) FindActiveStaff(ctx context.Context, userID, schoolID in
 	return f.staffFn(ctx, userID, schoolID)
 }
 
-func (f fakeRepository) CheckIn(ctx context.Context, staffID, sessionID int64, date, scannedAt time.Time, status string) error {
+func (f fakeRepository) CheckIn(ctx context.Context, _, staffID, sessionID int64, date, scannedAt time.Time, status string) error {
 	return f.checkInFn(ctx, staffID, sessionID, date, scannedAt, status)
 }
 
-func (f fakeRepository) CheckOut(ctx context.Context, staffID, sessionID int64, date, scannedAt time.Time) error {
+func (f fakeRepository) CheckOut(ctx context.Context, _, staffID, sessionID int64, date, scannedAt time.Time) error {
 	return f.checkOutFn(ctx, staffID, sessionID, date, scannedAt)
 }
 
@@ -115,7 +139,7 @@ func TestCurrentCodeAndScanValidateRotatingSignature(t *testing.T) {
 		},
 	}
 	svc := NewService(repo)
-	svc.now = func() time.Time { return now }
+	svc.now = func() time.Time { return now.UTC() }
 
 	code, err := svc.CurrentCode(context.Background(), session.ID, session.SchoolID)
 	if err != nil {

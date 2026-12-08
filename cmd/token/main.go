@@ -3,34 +3,42 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/auth"
 	"github.com/ghalitsar-coder/backend-ifter/internal/config"
+	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
 )
 
 func main() {
-	subject := flag.String("sub", "dev-user", "token subject")
-	rolesFlag := flag.String("roles", "admin", "comma-separated roles")
-	schoolID := flag.Int64("school", 1, "school id")
+	username := flag.String("username", "guru1", "username of the local account")
 	flag.Parse()
 
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("load config: %v", err)
 	}
-
-	roles := make([]string, 0, 2)
-	for _, role := range strings.Split(*rolesFlag, ",") {
-		if role = strings.TrimSpace(role); role != "" {
-			roles = append(roles, role)
-		}
+	if cfg.App.Env != "development" {
+		log.Fatal("development tokens require APP_APP_ENV=development")
 	}
 
-	token, err := auth.NewTokenService(cfg.Auth).Issue(*subject, roles, *schoolID)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	pool, err := database.NewPool(ctx, cfg.DB)
+	if err != nil {
+		log.Fatalf("connect database: %v", err)
+	}
+	defer pool.Close()
+	user, err := auth.NewPostgresRepository(pool).FindByUsername(ctx, strings.ToLower(strings.TrimSpace(*username)))
+	if err != nil {
+		log.Fatalf("resolve local account: %v", err)
+	}
+	token, _, err := auth.NewTokenService(cfg.Auth).IssueForUser(user)
 	if err != nil {
 		log.Fatalf("issue token: %v", err)
 	}

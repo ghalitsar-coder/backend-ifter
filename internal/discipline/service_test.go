@@ -305,6 +305,19 @@ func TestCreateInspection_ValidatesClassAndStaff(t *testing.T) {
 	}
 }
 
+func TestInspectionRejectsNegativePoints(t *testing.T) {
+	svc := NewService(&fakeDisciplineRepo{})
+	actor := Actor{UserID: 1, SchoolID: 1, Roles: []string{"kesiswaan"}}
+	negative := int32(-1)
+	items := []CreateInspectionViolationItem{{StudentID: 1, ViolationTypeID: 1, Poin: &negative}}
+	if _, err := svc.CreateInspection(context.Background(), actor, CreateInspectionInput{ClassID: 1, Tanggal: "2026-11-23", JumlahDiperiksa: 1, Violations: items}); !errors.Is(err, ErrInvalidPoints) {
+		t.Errorf("create with negative points returned %v, want ErrInvalidPoints", err)
+	}
+	if _, err := svc.UpdateInspection(context.Background(), actor, 1, UpdateInspectionInput{Tanggal: "2026-11-23", JumlahDiperiksa: 1, Violations: items}); !errors.Is(err, ErrInvalidPoints) {
+		t.Errorf("update with negative points returned %v, want ErrInvalidPoints", err)
+	}
+}
+
 func TestCalculateSPStatus(t *testing.T) {
 	cases := []struct {
 		points   int64

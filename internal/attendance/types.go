@@ -10,14 +10,19 @@ var (
 	ErrNotStaff           = errors.New("token subject is not an active staff account")
 	ErrForbidden          = errors.New("not allowed to record attendance for this class")
 	ErrLocked             = errors.New("attendance session is locked")
+	ErrRecapLocked        = errors.New("verified monthly recap locks attendance for this class")
+	ErrConflict           = errors.New("attendance was changed by another request")
+	ErrIncomplete         = errors.New("every student in a nonempty roster must be recorded before locking")
 	ErrInvalidClass       = errors.New("invalid class id")
 	ErrInvalidSubject     = errors.New("invalid class subject id")
 	ErrInvalidDate        = errors.New("invalid date")
+	ErrDateOutsidePeriod  = errors.New("attendance date is outside the class academic period")
 	ErrInvalidStudent     = errors.New("invalid student id")
 	ErrInvalidStatus      = errors.New("invalid attendance status")
+	ErrInvalidRevision    = errors.New("attendance revision is required and must be nonnegative")
 	ErrEmptyAttendances   = errors.New("attendances must not be empty")
 	ErrDuplicateStudent   = errors.New("duplicate student in attendances")
-	ErrStudentNotEnrolled = errors.New("student is not actively enrolled in this class")
+	ErrStudentNotEnrolled = errors.New("student is not part of this session's roster")
 )
 
 const dateLayout = "2006-01-02"
@@ -33,7 +38,7 @@ func (d Date) Time() time.Time { return time.Time(d) }
 
 func ParseDate(value string) (Date, error) {
 	parsed, err := time.Parse(dateLayout, value)
-	if err != nil {
+	if err != nil || parsed.Year() < 1 {
 		return Date{}, ErrInvalidDate
 	}
 	return Date(parsed), nil
@@ -66,6 +71,7 @@ type Attendance struct {
 	Nama       string  `json:"nama"`
 	Status     *string `json:"status"`
 	Keterangan *string `json:"keterangan"`
+	Revision   int64   `json:"revision"`
 }
 
 type SessionDetail struct {
@@ -88,14 +94,18 @@ type AttendanceInput struct {
 	StudentID  int64   `json:"student_id"`
 	Status     string  `json:"status"`
 	Keterangan *string `json:"keterangan"`
+	Revision   *int64  `json:"revision"`
 }
 
 // Actor is the authenticated caller. Manage is set for tu/admin, who may
 // record for any class.
 type Actor struct {
-	UserID   int64
-	SchoolID int64
-	Manage   bool
+	UserID         int64
+	SchoolID       int64
+	Manage         bool
+	Teacher        bool
+	ReadSchool     bool
+	ClassDirectory bool
 }
 
 func validStatus(status string) bool {

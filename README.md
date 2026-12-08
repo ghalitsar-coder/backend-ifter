@@ -62,7 +62,8 @@ no HTTP or SQL details.
 ## Quick start
 
 ```bash
-cp configs/config.example.yaml configs/config.yaml   # or: cp .env.example .env
+cp .env.example .env
+printf '\nAPP_AUTH_JWT_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
 make dev
 ```
 
@@ -86,7 +87,7 @@ curl -s -X POST localhost:8080/v1/attendance-sessions \
   -d '{"class_id":1,"tanggal":"2026-10-24"}'
 curl -s -X PUT localhost:8080/v1/attendance-sessions/1/attendances \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"attendances":[{"student_id":1,"status":"hadir"},{"student_id":2,"status":"sakit","keterangan":"demam"}]}'
+  -d '{"attendances":[{"student_id":1,"status":"hadir","revision":0},{"student_id":2,"status":"sakit","keterangan":"demam","revision":0}]}'
 curl -s localhost:8080/v1/attendance-sessions/1 -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -104,14 +105,13 @@ The new school starts with no academic year or classes, so `/v1/classes` returns
 an empty list until they are provisioned. Registrations never leak into the demo
 school: every query is scoped to the caller's `school_id`.
 
-`make token SUB=1 ROLE=guru` mints the same token without a password; its
-subject must be a `users.id` linked to an active `staff` row. Add `SCHOOL=2` to
-mint a token for another tenant.
+`make token LOGIN=guru1` mints a local development token for an active account
+using its stored school and roles. The tool requires `APP_APP_ENV=development`.
 
 Full stack in containers (runs migrations first):
 
 ```bash
-APP_AUTH_JWT_SECRET="$(openssl rand -hex 32)" docker compose up --build
+docker compose up --build
 ```
 
 ## Configuration
@@ -124,16 +124,32 @@ Set `CONFIG_FILE=/path/to/file.yaml` to load a file from elsewhere.
 | `APP_APP_ENV` | `development` | `development`, `staging`, `production` |
 | `APP_HTTP_PORT` | `8080` | |
 | `APP_HTTP_ALLOWED_ORIGINS` | empty | YAML list; empty means same-origin only |
+| `APP_HTTP_TRUSTED_PROXIES` | empty | Only IPs or CIDRs of ingress that sanitizes `X-Forwarded-For` |
+| `APP_HTTP_RATE_LIMIT_REQUESTS` / `APP_HTTP_RATE_LIMIT_WINDOW` | `120` / `1m` | Each account and each public route receive independent budgets |
 | `APP_DB_HOST` / `APP_DB_PORT` | `localhost` / `5432` | |
 | `APP_DB_USER` / `APP_DB_PASSWORD` / `APP_DB_NAME` | `app` / empty / `app` | Password is required in production |
 | `APP_DB_MAX_CONNS` | `10` | Pool size per instance |
 | `APP_LOG_LEVEL` / `APP_LOG_FORMAT` | `info` / `json` | `debug`, `info`, `warn`, `error` |
 | `APP_AUTH_JWT_SECRET` | none | Required, at least 32 characters, no default on purpose |
-| `APP_AUTH_ACCESS_TOKEN_TTL` | `15m` | |
+| `APP_AUTH_ACCESS_TOKEN_TTL` | `15m` | Accepted range `1s` to `12h`. The browser uses the expiry returned by the backend. |
 
 The service refuses to start on invalid configuration. That is deliberate: a
 misconfigured secret or port should fail at deploy time, not on the first
 request.
+
+### Account recovery
+
+An operator with database access first verifies the requester's identity and
+school. From a terminal with the API configuration available, run
+
+```bash
+go run ./cmd/reset-password -npsn 20501234 -username admin@smpn1sleman.sch.id
+```
+
+Enter and confirm the account's new password at the hidden prompts. The
+command scopes the reset to the specified school and active account. A
+successful reset invalidates all earlier tokens for that account. Keep the
+password out of command arguments, logs, and support records.
 
 ## API
 
@@ -153,32 +169,46 @@ All responses use one envelope:
 | GET | `/v1/version` | none | Build version |
 | POST | `/v1/auth/login` | none | Exchange username/password for an access token (`guru1` / `guru123` in the demo seed) |
 | POST | `/v1/auth/register` | none | Register a school plus its admin user and return an access token (`201`; `409` on duplicate NPSN or email) |
-| GET | `/v1/classes` | Bearer | Classes of the active academic year, with `wali_kelas` |
-| GET | `/v1/attendance-sessions/:id` | Bearer | Session detail with class roster and saved statuses |
-| POST | `/v1/attendance-sessions` | Bearer + `guru`/`tu`/`admin` | Create (or fetch) a session; idempotent per class/date/subject |
-| PUT | `/v1/attendance-sessions/:id/attendances` | Bearer + `guru`/`tu`/`admin` | Upsert student statuses (`hadir`, `sakit`, `izin`, `alpa`) |
-| POST | `/v1/attendance-sessions/:id/lock` | Bearer + `guru`/`tu`/`admin` | Lock the session; later writes return `409` |
+| GET | `/v1/auth/session` | Bearer | Validate the session and return its current roles |
+| POST | `/v1/auth/logout` | Bearer | Revoke the current token until expiry and return `200` with `data.revoked: true` |
+| GET | `/v1/classes` | Bearer | Active-period classes scoped to the school and, for teachers, to their assignments |
+| GET | `/v1/attendance-sessions/:id` | Bearer + assigned `guru` or school `tu`/`admin`/`kepala_sekolah` | Captured roster, saved statuses, and per-row revisions |
+| POST | `/v1/attendance-sessions` | Bearer + `guru`/`tu`/`admin` | Create in the class's academic period, or return the existing session for the class/date/subject |
+| PUT | `/v1/attendance-sessions/:id/attendances` | Bearer + `guru`/`tu`/`admin` | Save changed rows with their displayed revision (`0` for unrecorded). Any stale row rejects the batch with `409 attendance_conflict`. |
+| POST | `/v1/attendance-sessions/:id/lock` | Bearer + `guru`/`tu`/`admin` | Finalize a complete session. Verified monthly recaps freeze source writes for that class and month. |
 | POST | `/v1/recaps/students` | Bearer + `tu`/`admin` | Generate or refresh monthly student recap drafts; JSON body: `{"bulan":10,"tahun":2026}` |
-| GET | `/v1/recaps/students?bulan=10&tahun=2026` | Bearer + `tu`/`admin` | List school-scoped monthly student recap snapshots |
-| POST | `/v1/recaps/students/:id/verify` | Bearer + `tu`/`admin` | Verify and lock a draft recap; locked snapshots cannot be regenerated |
+| GET | `/v1/recaps/students?bulan=10&tahun=2026` | Bearer + `tu`/`admin`/`kepala_sekolah` or assigned `guru` | Live monthly totals for drafts and saved totals for locked rows |
+| GET | `/v1/recaps/students/:id/daily` | Bearer + `tu`/`admin`/`kepala_sekolah` or assigned `guru` | Daily roster records scoped by month, year, and optional class and class subject |
+| POST | `/v1/recaps/students/:id/verify` | Bearer + `tu`/`admin` | Lock a completed period using the reviewed `{"revision":"<source_revision>"}` |
 | POST | `/v1/recaps/staff` | Bearer + `tu`/`admin` | Generate or refresh monthly staff recap drafts; JSON body: `{"bulan":10,"tahun":2026}` |
-| GET | `/v1/recaps/staff?bulan=10&tahun=2026` | Bearer + `tu`/`admin` | List school-scoped monthly staff attendance recaps |
-| POST | `/v1/recaps/staff/:id/verify` | Bearer + `tu`/`admin` | Verify and lock a staff recap; locked snapshots cannot be regenerated |
+| GET | `/v1/recaps/staff?bulan=10&tahun=2026` | Bearer + `tu`/`admin`/`kepala_sekolah` | List school-scoped monthly staff attendance recaps |
+| POST | `/v1/recaps/staff/:id/verify` | Bearer + `tu`/`admin` | Lock a completed period using the reviewed source revision |
 | POST | `/v1/staff/qr-sessions` | Bearer + `tu` | Create a staff check-in/out QR session; body includes `tanggal`, `tipe_sesi` (`masuk`/`pulang`), `jam_buka`, `jam_tutup`, optional `batas_terlambat`, and optional `rotasi_detik` (default 30; `0` disables rotation) |
 | GET | `/v1/staff/qr-sessions/active` | Bearer + `tu` | Restore the school's running session or next scheduled session; returns `data: null` when none remains open |
+| GET | `/v1/staff/qr-sessions/time-zone` | Bearer + `tu` | Read the school's configured IANA time zone |
 | GET | `/v1/staff/qr-sessions/:id/code` | Bearer + `tu` | Get current signed rotating QR payload and PNG data URI while the session is open |
 | POST | `/v1/staff/attendance/scan` | Bearer + active staff account | Record check-in/out from `{"payload":"..."}`; one check-in per staff per date |
 | POST | `/v1/staff/qr-sessions/:id/close` | Bearer + `tu` | Close a QR session immediately |
 | GET | `/v1/admin/ping` | Bearer + `admin` role | RBAC example |
 
-Staff recap workdays are weekdays (Monday-Friday) minus dates entered in the
-school holiday calendar. `hadir` and `terlambat` count toward the attendance
-percentage.
+Student recap totals use the captured roster of each scheduled daily class
+session. Subject sessions are counted separately in their own daily detail.
+Open daily sessions are reported as unconfirmed until finalized. Dates with
+no scheduled session have no attendance result. Staff recap totals use the
+same elapsed weekdays and school holidays for both the numerator and
+denominator. Missing statuses appear separately from recorded absences.
+
+Verification compares the reviewed revision with the current source within
+the transaction. A stale revision or an unready period returns
+`409 recap_stale`. Student verification also requires all daily sessions
+in that class and month to be finalized.
 
 QR session secrets stay in the database and are not returned by the API. QR
 payload signatures rotate at the configured interval; scan requests must use an
 authenticated active staff account from the same school. Check-out requires a
-prior check-in.
+prior check-in. QR dates, opening hours, and lateness use the school's
+`schools.time_zone` value, which defaults to `Asia/Jakarta`. The field accepts
+IANA identifiers such as `Asia/Makassar` and `Asia/Jayapura`.
 
 ## Adding a module
 
@@ -210,12 +240,16 @@ committed so builds do not need the generator.
 
 - **No ORM.** SQL is explicit and typed via `sqlc`; parameters are always bound,
   never concatenated.
-- **Access tokens only.** Refresh-token rotation and revocation need a store
-  (Redis or a `refresh_tokens` table); add it when sessions must outlive the
-  access TTL. `internal/auth` is the extension point.
-- **Rate limit is per process.** It is a fixed-window limiter in memory. With more
-  than one replica, move the counter to Redis. This is marked with a
-  `shortcut:` comment in `ratelimit.go`.
+- **Access tokens expire at the configured TTL.** Protected requests check
+  account status, tenant, role grants, and logout revocations in PostgreSQL.
+  Password changes, account status changes, and removal of role grants
+  invalidate earlier tokens. Deploying migration `000009` requires signing in
+  again because earlier tokens carry no account version.
+- **Rate limits are per process.** Authenticated routes share a budget per
+  school and account, independent of the BFF's address. Login and registration
+  each have a separate client-IP budget. When all public requests arrive from the
+  same BFF with no trusted ingress IP information, the public budget applies to
+  that peer. Only trust ingress that sanitizes `X-Forwarded-For`.
 - **Metrics are unauthenticated.** Scrape them over the private network or block
   `/metrics` at the reverse proxy.
 - **TLS terminates at the proxy.** The app speaks plain HTTP inside the cluster.

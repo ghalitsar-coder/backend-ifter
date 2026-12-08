@@ -3,6 +3,7 @@ package recap
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -29,14 +30,14 @@ func (f fakeRepository) ListStudentRecaps(ctx context.Context, schoolID int64, m
 	return f.listFn(ctx, schoolID, month, year)
 }
 
-func (f fakeRepository) ListStudentRecapsLive(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error) {
+func (f fakeRepository) ListStudentRecapsLive(ctx context.Context, schoolID int64, month, year int16, _ StudentReadScope) ([]StudentRecap, error) {
 	if f.liveFn == nil {
 		return f.listFn(ctx, schoolID, month, year)
 	}
 	return f.liveFn(ctx, schoolID, month, year)
 }
 
-func (f fakeRepository) ListStudentDailyAttendances(ctx context.Context, studentID, schoolID int64, month, year int16) ([]StudentDailyAttendance, error) {
+func (f fakeRepository) ListStudentDailyAttendances(ctx context.Context, studentID, schoolID int64, month, year int16, _ StudentReadScope) ([]StudentDailyAttendance, error) {
 	if f.dailyFn == nil {
 		return nil, nil
 	}
@@ -47,7 +48,7 @@ func (f fakeRepository) StudentRecapStatus(ctx context.Context, id, schoolID int
 	return f.statusFn(ctx, id, schoolID)
 }
 
-func (f fakeRepository) VerifyStudentRecap(ctx context.Context, id, schoolID, userID int64) (Verification, error) {
+func (f fakeRepository) VerifyStudentRecap(ctx context.Context, id, schoolID, userID int64, _ string) (Verification, error) {
 	return f.verifyFn(ctx, id, schoolID, userID)
 }
 
@@ -63,7 +64,7 @@ func (f fakeRepository) StaffRecapStatus(ctx context.Context, id, schoolID int64
 	return f.staffStatusFn(ctx, id, schoolID)
 }
 
-func (f fakeRepository) VerifyStaffRecap(ctx context.Context, id, schoolID, userID int64) (Verification, error) {
+func (f fakeRepository) VerifyStaffRecap(ctx context.Context, id, schoolID, userID int64, _ string) (Verification, error) {
 	return f.staffVerifyFn(ctx, id, schoolID, userID)
 }
 
@@ -125,6 +126,7 @@ func TestVerifyStudentRecapMapsLockedAndOutOfTenant(t *testing.T) {
 	}{
 		{name: "already locked", status: "dikunci", want: ErrLocked},
 		{name: "not in tenant", statusErr: pgx.ErrNoRows, want: ErrNotFound},
+		{name: "stale draft", status: "draft", want: ErrStale},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,7 +138,7 @@ func TestVerifyStudentRecapMapsLockedAndOutOfTenant(t *testing.T) {
 					return tt.status, tt.statusErr
 				},
 			})
-			_, err := svc.VerifyStudentRecap(context.Background(), 8, 12, 4)
+			_, err := svc.VerifyStudentRecap(context.Background(), 8, 12, 4, strings.Repeat("a", 64))
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("error = %v, want %v", err, tt.want)
 			}
@@ -187,7 +189,7 @@ func TestListStudentRecapsReadsLiveAttendance(t *testing.T) {
 		},
 	})
 
-	got, err := svc.ListStudentRecaps(context.Background(), 12, 10, 2026)
+	got, err := svc.ListStudentRecaps(context.Background(), 12, 10, 2026, StudentReadScope{})
 	if err != nil {
 		t.Fatalf("ListStudentRecaps() error = %v", err)
 	}
@@ -207,7 +209,7 @@ func TestListStudentDailyAttendancesUsesStudentAndPeriod(t *testing.T) {
 		},
 	})
 
-	got, err := svc.ListStudentDailyAttendances(context.Background(), 42, 12, 10, 2026)
+	got, err := svc.ListStudentDailyAttendances(context.Background(), 42, 12, 10, 2026, StudentReadScope{})
 	if err != nil {
 		t.Fatalf("ListStudentDailyAttendances() error = %v", err)
 	}
@@ -227,7 +229,7 @@ func TestListStudentDailyAttendancesRejectsUnknownStudent(t *testing.T) {
 		},
 	})
 
-	if _, err := svc.ListStudentDailyAttendances(context.Background(), 0, 12, 10, 2026); !errors.Is(err, ErrInvalidID) {
+	if _, err := svc.ListStudentDailyAttendances(context.Background(), 0, 12, 10, 2026, StudentReadScope{}); !errors.Is(err, ErrInvalidID) {
 		t.Fatalf("error = %v, want ErrInvalidID", err)
 	}
 }

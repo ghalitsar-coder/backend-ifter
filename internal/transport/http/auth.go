@@ -8,17 +8,35 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/auth"
+	"github.com/ghalitsar-coder/backend-ifter/internal/transport/http/middleware"
 	"github.com/ghalitsar-coder/backend-ifter/internal/transport/http/response"
 )
 
 type authHandler struct {
 	service  *auth.LoginService
 	register *auth.RegisterService
+	sessions *auth.SessionService
 	log      *slog.Logger
 }
 
-func newAuthHandler(service *auth.LoginService, register *auth.RegisterService, log *slog.Logger) *authHandler {
-	return &authHandler{service: service, register: register, log: log}
+func newAuthHandler(service *auth.LoginService, register *auth.RegisterService, sessions *auth.SessionService, log *slog.Logger) *authHandler {
+	return &authHandler{service: service, register: register, sessions: sessions, log: log}
+}
+
+func (h *authHandler) Session(c *gin.Context) {
+	claims, _ := middleware.CurrentClaims(c)
+	c.Header("Cache-Control", "no-store")
+	response.JSON(c, http.StatusOK, gin.H{"roles": claims.Roles})
+}
+
+func (h *authHandler) Logout(c *gin.Context) {
+	claims, _ := middleware.CurrentClaims(c)
+	if err := h.sessions.Revoke(c.Request.Context(), claims); err != nil {
+		h.log.Error("logout_failed", "request_id", response.RequestID(c), "error", err)
+		response.Error(c, http.StatusServiceUnavailable, "auth_unavailable", "session service unavailable")
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{"revoked": true})
 }
 
 type loginRequest struct {

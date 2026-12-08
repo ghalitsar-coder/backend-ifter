@@ -23,6 +23,19 @@ func newQRAttendanceHandler(service *qrattendance.Service, log *slog.Logger) *qr
 	return &qrAttendanceHandler{service: service, log: log}
 }
 
+func (h *qrAttendanceHandler) TimeZone(c *gin.Context) {
+	_, schoolID, ok := qrActor(c)
+	if !ok {
+		return
+	}
+	location, err := h.service.SchoolLocation(c.Request.Context(), schoolID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{"time_zone": location.String()})
+}
+
 func (h *qrAttendanceHandler) ActiveSession(c *gin.Context) {
 	_, schoolID, ok := qrActor(c)
 	if !ok {
@@ -149,6 +162,8 @@ func (h *qrAttendanceHandler) writeError(c *gin.Context, err error) {
 		response.Error(c, http.StatusNotFound, "not_found", "QR session or active staff not found")
 	case errors.Is(err, qrattendance.ErrSessionClosed):
 		response.Error(c, http.StatusConflict, "session_closed", "QR session is closed")
+	case errors.Is(err, qrattendance.ErrPeriodLocked):
+		response.Error(c, http.StatusConflict, "recap_locked", "staff attendance recap is locked")
 	case errors.Is(err, qrattendance.ErrOutsideWindow):
 		response.Error(c, http.StatusConflict, "outside_window", "QR session is outside its attendance window")
 	case errors.Is(err, qrattendance.ErrInvalidCode):

@@ -258,14 +258,15 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("log.format must be json or text (got %q)", c.Log.Format)
 	}
 
-	if len(c.Auth.JWTSecret) < 32 {
-		return errors.New("auth.jwt_secret must be at least 32 characters")
+	secret := strings.TrimSpace(c.Auth.JWTSecret)
+	if len(secret) < 32 || secret == "change-me-to-at-least-32-characters-long" {
+		return errors.New("auth.jwt_secret must be a generated secret of at least 32 characters")
 	}
 	if c.Auth.JWTIssuer == "" {
 		return errors.New("auth.jwt_issuer is required")
 	}
-	if c.Auth.AccessTokenTTL <= 0 {
-		return errors.New("auth.access_token_ttl must be greater than zero")
+	if c.Auth.AccessTokenTTL < time.Second || c.Auth.AccessTokenTTL > 12*time.Hour {
+		return errors.New("auth.access_token_ttl must be between 1s and 12h")
 	}
 	return nil
 }

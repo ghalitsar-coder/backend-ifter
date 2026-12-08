@@ -71,8 +71,8 @@ WITH sample_enroll(nis, nama_kelas) AS (
         ('1019', '6A'), ('1020', '6A'),
         ('1021', '6B'), ('1022', '6B')
 )
-INSERT INTO class_enrollments (class_id, student_id, status)
-SELECT c.id, s.id, 'aktif'
+INSERT INTO class_enrollments (class_id, student_id, status, tgl_masuk)
+SELECT c.id, s.id, 'aktif', ay.tgl_mulai
 FROM sample_enroll se
 JOIN students s ON s.nis = se.nis
 JOIN classes c ON c.nama_kelas = se.nama_kelas

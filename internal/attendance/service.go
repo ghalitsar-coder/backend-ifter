@@ -7,27 +7,15 @@ import (
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
 )
 
-// RecapRefresher rebuilds the monthly recap of a period after attendance changes.
-type RecapRefresher func(ctx context.Context, schoolID int64, month, year int) error
-
 type Service struct {
-	repo      Repository
-	refresher RecapRefresher
+	repo Repository
 }
 
 func NewService(repo Repository) *Service {
 	return &Service{repo: repo}
 }
 
-// WithRecapRefresher returns a copy of the service that rebuilds the monthly recap after a
-// successful attendance save, so the recap page never shows stale totals.
-func (s *Service) WithRecapRefresher(refresher RecapRefresher) *Service {
-	s.refresher = refresher
-	return s
-}
-
-// CreateSession is idempotent: the unique index on (class, tanggal, mapel)
-// returns the existing session instead of failing on a duplicate submit.
+// CreateSession returns the same session for the same class, date and subject.
 func (s *Service) CreateSession(ctx context.Context, actor Actor, in CreateSessionInput) (Session, error) {
 	if in.ClassID <= 0 {
 		return Session{}, ErrInvalidClass
@@ -41,6 +29,9 @@ func (s *Service) CreateSession(ctx context.Context, actor Actor, in CreateSessi
 	tanggal, err := ParseDate(in.Tanggal)
 	if err != nil {
 		return Session{}, err
+	}
+	if !actor.Manage && !actor.Teacher {
+		return Session{}, ErrForbidden
 	}
 
 	staffID, err := s.staffID(ctx, actor)
@@ -65,23 +56,31 @@ func (s *Service) CreateSession(ctx context.Context, actor Actor, in CreateSessi
 		}
 	}
 
-	created, err := s.repo.CreateSession(ctx, in.ClassID, staffID, in.ClassSubjectID, tanggal.Time())
+	created, err := s.repo.CreateSession(ctx, in.ClassID, staffID, actor.SchoolID, in.ClassSubjectID, tanggal.Time())
+	if database.IsNotFound(err) {
+		return Session{}, ErrForbidden
+	}
 	if err != nil {
 		return Session{}, fmt.Errorf("create attendance session: %w", err)
 	}
 	return created, nil
 }
 
-func (s *Service) GetSession(ctx context.Context, schoolID, id int64) (SessionDetail, error) {
-	session, err := s.repo.GetSession(ctx, id, schoolID)
+func (s *Service) GetSession(ctx context.Context, actor Actor, id int64) (SessionDetail, error) {
+	if !actor.ReadSchool && !actor.Manage && !actor.Teacher {
+		return SessionDetail{}, ErrForbidden
+	}
+	session, err := s.getSession(ctx, actor.SchoolID, id)
 	if err != nil {
-		if database.IsNotFound(err) {
-			return SessionDetail{}, ErrNotFound
+		return SessionDetail{}, err
+	}
+	if !actor.ReadSchool {
+		if err := s.authorize(ctx, actor, session); err != nil {
+			return SessionDetail{}, err
 		}
-		return SessionDetail{}, fmt.Errorf("get attendance session: %w", err)
 	}
 
-	rows, err := s.repo.ListAttendances(ctx, session.ID, session.ClassID)
+	rows, err := s.repo.ListAttendances(ctx, session.ID, actor.SchoolID)
 	if err != nil {
 		return SessionDetail{}, fmt.Errorf("list attendances: %w", err)
 	}
@@ -93,12 +92,9 @@ func (s *Service) Record(ctx context.Context, actor Actor, in RecordInput) (Sess
 		return SessionDetail{}, err
 	}
 
-	session, err := s.repo.GetSession(ctx, in.SessionID, actor.SchoolID)
+	session, err := s.getSession(ctx, actor.SchoolID, in.SessionID)
 	if err != nil {
-		if database.IsNotFound(err) {
-			return SessionDetail{}, ErrNotFound
-		}
-		return SessionDetail{}, fmt.Errorf("get attendance session: %w", err)
+		return SessionDetail{}, err
 	}
 	if err := s.authorize(ctx, actor, session); err != nil {
 		return SessionDetail{}, err
@@ -107,49 +103,26 @@ func (s *Service) Record(ctx context.Context, actor Actor, in RecordInput) (Sess
 		return SessionDetail{}, ErrLocked
 	}
 
-	ids := make([]int64, 0, len(in.Attendances))
-	for _, entry := range in.Attendances {
-		ids = append(ids, entry.StudentID)
+	rows, err := s.repo.RecordAttendances(ctx, actor.SchoolID, session, in.Attendances)
+	if database.IsNotFound(err) {
+		return SessionDetail{}, ErrNotFound
 	}
-	enrolled, err := s.repo.CountEnrolledStudents(ctx, session.ClassID, ids)
 	if err != nil {
-		return SessionDetail{}, fmt.Errorf("count enrolled students: %w", err)
-	}
-	if enrolled != int64(len(ids)) {
-		return SessionDetail{}, ErrStudentNotEnrolled
-	}
-
-	if err := s.repo.RecordAttendances(ctx, session.ID, in.Attendances); err != nil {
-		return SessionDetail{}, err
-	}
-
-	// Rebuild the month recap right away. A failure here must not fail the save: the attendance
-	// rows are already committed, and the recap page recomputes live from them anyway.
-	if s.refresher != nil {
-		sessionDate := session.Tanggal.Time()
-		_ = s.refresher(ctx, actor.SchoolID, int(sessionDate.Month()), sessionDate.Year())
-	}
-
-	rows, err := s.repo.ListAttendances(ctx, session.ID, session.ClassID)
-	if err != nil {
-		return SessionDetail{}, fmt.Errorf("list attendances: %w", err)
+		return SessionDetail{}, fmt.Errorf("record attendance: %w", err)
 	}
 	return SessionDetail{Session: session, Attendances: rows}, nil
 }
 
 func (s *Service) Lock(ctx context.Context, actor Actor, id int64) (Session, error) {
-	session, err := s.repo.GetSession(ctx, id, actor.SchoolID)
+	session, err := s.getSession(ctx, actor.SchoolID, id)
 	if err != nil {
-		if database.IsNotFound(err) {
-			return Session{}, ErrNotFound
-		}
-		return Session{}, fmt.Errorf("get attendance session: %w", err)
+		return Session{}, err
 	}
 	if err := s.authorize(ctx, actor, session); err != nil {
 		return Session{}, err
 	}
 
-	locked, err := s.repo.LockSession(ctx, session.ID)
+	locked, err := s.repo.LockSession(ctx, actor.SchoolID, session)
 	if err != nil {
 		if database.IsNotFound(err) {
 			return Session{}, ErrNotFound
@@ -159,18 +132,40 @@ func (s *Service) Lock(ctx context.Context, actor Actor, id int64) (Session, err
 	return locked, nil
 }
 
-// ListClasses is read-only reference data for the attendance form, so it needs
-// no staff lookup: any authenticated caller may pick a class.
-func (s *Service) ListClasses(ctx context.Context, schoolID int64) ([]Class, error) {
-	classes, err := s.repo.ListClasses(ctx, schoolID)
+// ListClasses exposes school-wide reference data only to roles with directory
+// access. A teacher receives the classes they teach or supervise.
+func (s *Service) ListClasses(ctx context.Context, actor Actor) ([]Class, error) {
+	var staffID *int64
+	if !actor.ReadSchool && !actor.Manage && !actor.ClassDirectory {
+		if !actor.Teacher {
+			return nil, ErrForbidden
+		}
+		id, err := s.staffID(ctx, actor)
+		if err != nil {
+			return nil, err
+		}
+		staffID = &id
+	}
+	classes, err := s.repo.ListClasses(ctx, actor.SchoolID, staffID)
 	if err != nil {
 		return nil, fmt.Errorf("list classes: %w", err)
 	}
 	return classes, nil
 }
 
+func (s *Service) getSession(ctx context.Context, schoolID, id int64) (Session, error) {
+	session, err := s.repo.GetSession(ctx, id, schoolID)
+	if database.IsNotFound(err) {
+		return Session{}, ErrNotFound
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("get attendance session: %w", err)
+	}
+	return session, nil
+}
+
 func (s *Service) staffID(ctx context.Context, actor Actor) (int64, error) {
-	staffID, err := s.repo.StaffIDByUserID(ctx, actor.UserID)
+	staffID, err := s.repo.StaffIDByUserID(ctx, actor.UserID, actor.SchoolID)
 	if err != nil {
 		if database.IsNotFound(err) {
 			return 0, ErrNotStaff
@@ -183,6 +178,9 @@ func (s *Service) staffID(ctx context.Context, actor Actor) (int64, error) {
 func (s *Service) authorize(ctx context.Context, actor Actor, session Session) error {
 	if actor.Manage {
 		return nil
+	}
+	if !actor.Teacher {
+		return ErrForbidden
 	}
 	staffID, err := s.staffID(ctx, actor)
 	if err != nil {
@@ -212,6 +210,9 @@ func validateEntries(entries []AttendanceInput) error {
 		}
 		if _, duplicate := seen[entry.StudentID]; duplicate {
 			return ErrDuplicateStudent
+		}
+		if entry.Revision == nil || *entry.Revision < 0 {
+			return ErrInvalidRevision
 		}
 		seen[entry.StudentID] = struct{}{}
 	}

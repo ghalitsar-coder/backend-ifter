@@ -58,8 +58,8 @@ ON CONFLICT DO NOTHING;
 -- ---------------------------------------------------------------- weekday attendance sessions
 
 -- One daily session per weekday for the whole school year, so every month has data.
-INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal)
-SELECT c.id, NULL, 1, d::date
+INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal, is_locked)
+SELECT c.id, NULL, 1, d::date, TRUE
 FROM classes c
 CROSS JOIN generate_series(DATE '2026-07-01', DATE '2027-06-30', INTERVAL '1 day') AS d
 WHERE c.id IN (1, 2)
@@ -88,9 +88,9 @@ SELECT
         ELSE NULL
     END
 FROM attendance_sessions ses
-JOIN class_enrollments ce ON ce.class_id = ses.class_id
-JOIN students st ON st.id = ce.student_id
-WHERE ses.class_subject_id IS NULL
+JOIN attendance_session_roster sr ON sr.session_id = ses.id
+JOIN students st ON st.id = sr.student_id
+WHERE ses.class_id IN (1, 2) AND ses.class_subject_id IS NULL
 ON CONFLICT (session_id, student_id) DO NOTHING;
 
 -- ---------------------------------------------------------------- recap rows for every month
@@ -114,7 +114,7 @@ SELECT
     'draft'
 FROM student_attendances sa
 JOIN attendance_sessions ses ON ses.id = sa.session_id
-WHERE ses.class_subject_id IS NULL
+WHERE ses.class_id IN (1, 2) AND ses.class_subject_id IS NULL
 GROUP BY sa.student_id, ses.class_id, extract(month FROM ses.tanggal), extract(year FROM ses.tanggal)
 ON CONFLICT (student_id, class_id, bulan, tahun) DO UPDATE SET
     total_hadir = EXCLUDED.total_hadir,
@@ -123,14 +123,6 @@ ON CONFLICT (student_id, class_id, bulan, tahun) DO UPDATE SET
     total_alpa = EXCLUDED.total_alpa,
     persentase_hadir = EXCLUDED.persentase_hadir
 WHERE student_attendance_recaps.status_kunci = 'draft';
-
-SELECT setval(pg_get_serial_sequence('academic_years', 'id'), (SELECT max(id) FROM academic_years));
-SELECT setval(pg_get_serial_sequence('classes', 'id'), (SELECT max(id) FROM classes));
-SELECT setval(pg_get_serial_sequence('students', 'id'), (SELECT max(id) FROM students));
-SELECT setval(pg_get_serial_sequence('class_enrollments', 'id'), (SELECT max(id) FROM class_enrollments));
-SELECT setval(pg_get_serial_sequence('attendance_sessions', 'id'), (SELECT max(id) FROM attendance_sessions));
-SELECT setval(pg_get_serial_sequence('student_attendances', 'id'), (SELECT max(id) FROM student_attendances));
-SELECT setval(pg_get_serial_sequence('student_attendance_recaps', 'id'), (SELECT max(id) FROM student_attendance_recaps));
 
 -- ---------------------------------------------------------------- previous academic year
 
@@ -163,10 +155,21 @@ FROM students s
 WHERE s.nis BETWEEN '2001' AND '2040'
 ON CONFLICT DO NOTHING;
 
-INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal)
-SELECT 3, NULL, 1, d::date
+INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal, is_locked)
+SELECT 3, NULL, 1, d::date, TRUE
 FROM generate_series(DATE '2025-07-01', DATE '2026-06-30', INTERVAL '1 day') AS d
 WHERE extract(isodow FROM d) < 6
+ON CONFLICT DO NOTHING;
+
+-- The fixture has the historical membership that is unavailable to the
+-- active-enrollment snapshot for departed pupils.
+INSERT INTO attendance_session_roster (session_id, student_id)
+SELECT ses.id, ce.student_id
+FROM attendance_sessions ses
+JOIN class_enrollments ce ON ce.class_id = ses.class_id
+JOIN students st ON st.id = ce.student_id
+WHERE ses.class_id = 3 AND ses.class_subject_id IS NULL
+  AND st.nis BETWEEN '2001' AND '2040' AND ce.tgl_masuk <= ses.tanggal
 ON CONFLICT DO NOTHING;
 
 INSERT INTO student_attendances (session_id, student_id, status, keterangan)
@@ -178,8 +181,8 @@ SELECT ses.id, st.id,
     ELSE 'hadir'
   END, NULL
 FROM attendance_sessions ses
-JOIN class_enrollments ce ON ce.class_id = ses.class_id
-JOIN students st ON st.id = ce.student_id
+JOIN attendance_session_roster sr ON sr.session_id = ses.id
+JOIN students st ON st.id = sr.student_id
 WHERE ses.class_id = 3 AND ses.class_subject_id IS NULL
 ON CONFLICT (session_id, student_id) DO NOTHING;
 
@@ -201,3 +204,11 @@ ON CONFLICT (student_id, class_id, bulan, tahun) DO UPDATE SET
   total_izin=EXCLUDED.total_izin, total_alpa=EXCLUDED.total_alpa,
   persentase_hadir=EXCLUDED.persentase_hadir
 WHERE student_attendance_recaps.status_kunci='draft';
+
+SELECT setval(pg_get_serial_sequence('academic_years', 'id'), (SELECT max(id) FROM academic_years));
+SELECT setval(pg_get_serial_sequence('classes', 'id'), (SELECT max(id) FROM classes));
+SELECT setval(pg_get_serial_sequence('students', 'id'), (SELECT max(id) FROM students));
+SELECT setval(pg_get_serial_sequence('class_enrollments', 'id'), (SELECT max(id) FROM class_enrollments));
+SELECT setval(pg_get_serial_sequence('attendance_sessions', 'id'), (SELECT max(id) FROM attendance_sessions));
+SELECT setval(pg_get_serial_sequence('student_attendances', 'id'), (SELECT max(id) FROM student_attendances));
+SELECT setval(pg_get_serial_sequence('student_attendance_recaps', 'id'), (SELECT max(id) FROM student_attendance_recaps));

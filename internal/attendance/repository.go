@@ -14,16 +14,15 @@ import (
 // Repository is the persistence contract the service depends on. Tests use a
 // fake; production uses PostgresRepository.
 type Repository interface {
-	StaffIDByUserID(ctx context.Context, userID int64) (int64, error)
+	StaffIDByUserID(ctx context.Context, userID, schoolID int64) (int64, error)
 	CanRecord(ctx context.Context, staffID, classID, schoolID int64, classSubjectID *int64) (bool, error)
 	ClassInSchool(ctx context.Context, classID, schoolID int64) (bool, error)
-	CreateSession(ctx context.Context, classID, recordedBy int64, classSubjectID *int64, tanggal time.Time) (Session, error)
+	CreateSession(ctx context.Context, classID, recordedBy, schoolID int64, classSubjectID *int64, tanggal time.Time) (Session, error)
 	GetSession(ctx context.Context, id, schoolID int64) (Session, error)
-	ListAttendances(ctx context.Context, sessionID, classID int64) ([]Attendance, error)
-	CountEnrolledStudents(ctx context.Context, classID int64, studentIDs []int64) (int64, error)
-	RecordAttendances(ctx context.Context, sessionID int64, attendances []AttendanceInput) error
-	LockSession(ctx context.Context, id int64) (Session, error)
-	ListClasses(ctx context.Context, schoolID int64) ([]Class, error)
+	ListAttendances(ctx context.Context, sessionID, schoolID int64) ([]Attendance, error)
+	RecordAttendances(ctx context.Context, schoolID int64, session Session, attendances []AttendanceInput) ([]Attendance, error)
+	LockSession(ctx context.Context, schoolID int64, session Session) (Session, error)
+	ListClasses(ctx context.Context, schoolID int64, staffID *int64) ([]Class, error)
 }
 
 type PostgresRepository struct {
@@ -35,8 +34,8 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 	return &PostgresRepository{pool: pool, queries: db.New(pool)}
 }
 
-func (r *PostgresRepository) StaffIDByUserID(ctx context.Context, userID int64) (int64, error) {
-	return r.queries.StaffIDByUserID(ctx, userID)
+func (r *PostgresRepository) StaffIDByUserID(ctx context.Context, userID, schoolID int64) (int64, error) {
+	return r.queries.StaffIDForAttendanceActor(ctx, db.StaffIDForAttendanceActorParams{UserID: userID, SchoolID: schoolID})
 }
 
 func (r *PostgresRepository) CanRecord(ctx context.Context, staffID, classID, schoolID int64, classSubjectID *int64) (bool, error) {
@@ -52,25 +51,43 @@ func (r *PostgresRepository) ClassInSchool(ctx context.Context, classID, schoolI
 	return r.queries.ClassInSchool(ctx, db.ClassInSchoolParams{ClassID: classID, SchoolID: schoolID})
 }
 
-func (r *PostgresRepository) CreateSession(ctx context.Context, classID, recordedBy int64, classSubjectID *int64, tanggal time.Time) (Session, error) {
-	row, err := r.queries.CreateAttendanceSession(ctx, db.CreateAttendanceSessionParams{
-		ClassID:        classID,
-		ClassSubjectID: classSubjectID,
-		RecordedBy:     recordedBy,
-		Tanggal:        tanggal,
+func (r *PostgresRepository) CreateSession(ctx context.Context, classID, recordedBy, schoolID int64, classSubjectID *int64, tanggal time.Time) (Session, error) {
+	var result db.AttendanceSession
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		queries := db.New(tx)
+		if _, err := queries.LockAttendanceClass(ctx, db.LockAttendanceClassParams{ClassID: classID, SchoolID: schoolID}); err != nil {
+			return err
+		}
+		var err error
+		result, err = queries.FindAttendanceSessionByDate(ctx, db.FindAttendanceSessionByDateParams{
+			ClassID: classID, ClassSubjectID: classSubjectID, Tanggal: tanggal,
+		})
+		if !database.IsNotFound(err) {
+			return err
+		}
+		if err := checkWritablePeriod(ctx, queries, classID, schoolID, tanggal); err != nil {
+			return err
+		}
+		if classSubjectID != nil {
+			valid, err := queries.ClassHasAttendanceSubject(ctx, db.ClassHasAttendanceSubjectParams{
+				ClassID: classID, SchoolID: schoolID, SubjectID: *classSubjectID,
+			})
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return ErrInvalidSubject
+			}
+		}
+		result, err = queries.CreateAttendanceSession(ctx, db.CreateAttendanceSessionParams{
+			ClassID: classID, ClassSubjectID: classSubjectID, RecordedBy: recordedBy, Tanggal: tanggal,
+		})
+		return err
 	})
 	if err != nil {
 		return Session{}, err
 	}
-	return Session{
-		ID:             row.ID,
-		ClassID:        row.ClassID,
-		ClassSubjectID: row.ClassSubjectID,
-		RecordedBy:     row.RecordedBy,
-		Tanggal:        Date(row.Tanggal),
-		IsLocked:       row.IsLocked,
-		CreatedAt:      row.CreatedAt,
-	}, nil
+	return toSession(result), nil
 }
 
 func (r *PostgresRepository) GetSession(ctx context.Context, id, schoolID int64) (Session, error) {
@@ -81,11 +98,12 @@ func (r *PostgresRepository) GetSession(ctx context.Context, id, schoolID int64)
 	return toSession(row), nil
 }
 
-func (r *PostgresRepository) ListAttendances(ctx context.Context, sessionID, classID int64) ([]Attendance, error) {
-	rows, err := r.queries.ListSessionAttendances(ctx, db.ListSessionAttendancesParams{
-		SessionID: sessionID,
-		ClassID:   classID,
-	})
+func (r *PostgresRepository) ListAttendances(ctx context.Context, sessionID, schoolID int64) ([]Attendance, error) {
+	return listAttendances(ctx, r.queries, sessionID, schoolID)
+}
+
+func listAttendances(ctx context.Context, queries *db.Queries, sessionID, schoolID int64) ([]Attendance, error) {
+	rows, err := queries.ListSessionAttendances(ctx, db.ListSessionAttendancesParams{SessionID: sessionID, SchoolID: schoolID})
 	if err != nil {
 		return nil, err
 	}
@@ -97,55 +115,134 @@ func (r *PostgresRepository) ListAttendances(ctx context.Context, sessionID, cla
 			Nama:       row.Nama,
 			Status:     row.Status,
 			Keterangan: row.Keterangan,
+			Revision:   row.Revision,
 		})
 	}
 	return attendances, nil
 }
 
-func (r *PostgresRepository) CountEnrolledStudents(ctx context.Context, classID int64, studentIDs []int64) (int64, error) {
-	return r.queries.CountEnrolledStudents(ctx, db.CountEnrolledStudentsParams{
-		ClassID:    classID,
-		StudentIds: studentIDs,
-	})
-}
-
-// RecordAttendances locks the session row first so a concurrent lock cannot
-// slip in between the service's check and the writes.
-func (r *PostgresRepository) RecordAttendances(ctx context.Context, sessionID int64, attendances []AttendanceInput) error {
-	return database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+// RecordAttendances applies the batch if every supplied row still has the
+// expected revision. The class lock serializes it with recap verification.
+func (r *PostgresRepository) RecordAttendances(ctx context.Context, schoolID int64, session Session, attendances []AttendanceInput) ([]Attendance, error) {
+	var rows []Attendance
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
 		queries := db.New(tx)
-		locked, err := queries.GetAttendanceSessionLockState(ctx, sessionID)
+		actual, err := lockSessionForMutation(ctx, queries, session, schoolID)
 		if err != nil {
 			return err
 		}
-		if locked {
+		if actual.IsLocked {
 			return ErrLocked
 		}
+		if err := checkWritablePeriod(ctx, queries, actual.ClassID, schoolID, actual.Tanggal); err != nil {
+			return err
+		}
+		ids := make([]int64, 0, len(attendances))
 		for _, entry := range attendances {
-			err := queries.UpsertStudentAttendance(ctx, db.UpsertStudentAttendanceParams{
-				SessionID:  sessionID,
-				StudentID:  entry.StudentID,
-				Status:     entry.Status,
-				Keterangan: entry.Keterangan,
-			})
-			if err != nil {
+			ids = append(ids, entry.StudentID)
+		}
+		enrolled, err := queries.CountAttendanceRosterStudents(ctx, db.CountAttendanceRosterStudentsParams{
+			SessionID: actual.ID, StudentIds: ids,
+		})
+		if err != nil {
+			return err
+		}
+		if enrolled != int64(len(ids)) {
+			return ErrStudentNotEnrolled
+		}
+		for _, entry := range attendances {
+			if err := recordAttendance(ctx, queries, actual.ID, entry); err != nil {
 				return err
 			}
 		}
-		return nil
+		rows, err = listAttendances(ctx, queries, actual.ID, schoolID)
+		return err
 	})
+	return rows, err
 }
 
-func (r *PostgresRepository) LockSession(ctx context.Context, id int64) (Session, error) {
-	row, err := r.queries.LockAttendanceSession(ctx, id)
+func recordAttendance(ctx context.Context, queries *db.Queries, sessionID int64, entry AttendanceInput) error {
+	if entry.Revision == nil || *entry.Revision < 0 {
+		return ErrInvalidRevision
+	}
+	var affected int64
+	var err error
+	if *entry.Revision == 0 {
+		affected, err = queries.InsertStudentAttendance(ctx, db.InsertStudentAttendanceParams{
+			SessionID: sessionID, StudentID: entry.StudentID, Status: entry.Status, Keterangan: entry.Keterangan,
+		})
+	} else {
+		affected, err = queries.UpdateStudentAttendanceAtRevision(ctx, db.UpdateStudentAttendanceAtRevisionParams{
+			SessionID: sessionID, StudentID: entry.StudentID, Status: entry.Status, Keterangan: entry.Keterangan,
+			ExpectedRevision: *entry.Revision,
+		})
+	}
+	if err != nil {
+		return err
+	}
+	if affected != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
+func (r *PostgresRepository) LockSession(ctx context.Context, schoolID int64, session Session) (Session, error) {
+	var row db.AttendanceSession
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		queries := db.New(tx)
+		var err error
+		row, err = lockSessionForMutation(ctx, queries, session, schoolID)
+		if err != nil || row.IsLocked {
+			return err
+		}
+		if err := checkWritablePeriod(ctx, queries, row.ClassID, schoolID, row.Tanggal); err != nil {
+			return err
+		}
+		ready, err := queries.AttendanceSessionReadyToLock(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		if ready == nil || !*ready {
+			return ErrIncomplete
+		}
+		row, err = queries.LockAttendanceSession(ctx, row.ID)
+		return err
+	})
 	if err != nil {
 		return Session{}, err
 	}
 	return toSession(row), nil
 }
 
-func (r *PostgresRepository) ListClasses(ctx context.Context, schoolID int64) ([]Class, error) {
-	rows, err := r.queries.ListActiveClasses(ctx, schoolID)
+func lockSessionForMutation(ctx context.Context, queries *db.Queries, session Session, schoolID int64) (db.AttendanceSession, error) {
+	if _, err := queries.LockAttendanceClass(ctx, db.LockAttendanceClassParams{ClassID: session.ClassID, SchoolID: schoolID}); err != nil {
+		return db.AttendanceSession{}, err
+	}
+	return queries.GetAttendanceSessionForMutation(ctx, db.GetAttendanceSessionForMutationParams{
+		ID: session.ID, ClassID: session.ClassID, SchoolID: schoolID,
+	})
+}
+
+func checkWritablePeriod(ctx context.Context, queries *db.Queries, classID, schoolID int64, tanggal time.Time) error {
+	allowed, err := queries.ClassAttendanceDateAllowed(ctx, db.ClassAttendanceDateAllowedParams{ClassID: classID, SchoolID: schoolID, Tanggal: tanggal})
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrDateOutsidePeriod
+	}
+	locked, err := queries.ClassAttendanceMonthLocked(ctx, db.ClassAttendanceMonthLockedParams{ClassID: classID, SchoolID: schoolID, Tanggal: tanggal})
+	if err != nil {
+		return err
+	}
+	if locked {
+		return ErrRecapLocked
+	}
+	return nil
+}
+
+func (r *PostgresRepository) ListClasses(ctx context.Context, schoolID int64, staffID *int64) ([]Class, error) {
+	rows, err := r.queries.ListActiveClasses(ctx, db.ListActiveClassesParams{SchoolID: schoolID, StaffID: staffID})
 	if err != nil {
 		return nil, err
 	}

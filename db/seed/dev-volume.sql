@@ -84,8 +84,8 @@ WITH kelas AS (
     FROM students st
     WHERE st.nis BETWEEN '3001' AND '3180'
 )
-INSERT INTO class_enrollments (class_id, student_id)
-SELECT kelas.id, siswa.id
+INSERT INTO class_enrollments (class_id, student_id, tgl_masuk)
+SELECT kelas.id, siswa.id, DATE '2026-07-01'
 FROM siswa
 JOIN kelas ON kelas.rn = ((siswa.rn - 1) / 30) + 1
 ON CONFLICT DO NOTHING;
@@ -115,8 +115,8 @@ WITH hari AS (
     FROM generate_series(DATE '2026-07-01', DATE '2026-07-14', INTERVAL '1 day') AS d
     WHERE EXTRACT(ISODOW FROM d) < 6
 )
-INSERT INTO attendance_sessions (class_id, recorded_by, tanggal)
-SELECT c.id, g.id, hari.tanggal
+INSERT INTO attendance_sessions (class_id, recorded_by, tanggal, is_locked)
+SELECT c.id, g.id, hari.tanggal, TRUE
 FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 JOIN schools s ON s.id = ay.school_id

@@ -6,18 +6,33 @@ import (
 )
 
 var (
-	ErrForbidden     = errors.New("school scope is required")
-	ErrInvalidPeriod = errors.New("invalid recap period")
-	ErrInvalidID     = errors.New("invalid recap id")
-	ErrNotFound      = errors.New("student attendance recap not found")
-	ErrLocked        = errors.New("student attendance recap is already locked")
+	ErrForbidden       = errors.New("school scope is required")
+	ErrInvalidPeriod   = errors.New("invalid recap period")
+	ErrInvalidID       = errors.New("invalid recap id")
+	ErrInvalidRevision = errors.New("a reviewed recap revision is required")
+	ErrNotFound        = errors.New("student attendance recap not found")
+	ErrLocked          = errors.New("student attendance recap is already locked")
+	ErrStale           = errors.New("attendance changed since review or no eligible days remain")
 )
 
-// StudentDailyAttendance is one recorded day of a student inside a period.
+// StudentReadScope limits teachers to assigned classes and applicable daily sessions.
+type StudentReadScope struct {
+	TeacherUserID  *int64
+	ClassID        *int64
+	ClassSubjectID *int64
+}
+
+// StudentDailyAttendance is one roster entry for a day inside a period.
 type StudentDailyAttendance struct {
-	Tanggal    string  `json:"tanggal"`
-	Status     string  `json:"status"`
-	Keterangan *string `json:"keterangan"`
+	Tanggal        string  `json:"tanggal"`
+	Status         string  `json:"status"`
+	Keterangan     *string `json:"keterangan"`
+	SessionID      int64   `json:"session_id"`
+	ClassID        int64   `json:"class_id"`
+	ClassSubjectID *int64  `json:"class_subject_id"`
+	IsLocked       bool    `json:"is_locked"`
+	PeriodLocked   bool    `json:"period_locked"`
+	Revision       int64   `json:"revision"`
 }
 
 type StudentRecap struct {
@@ -32,6 +47,9 @@ type StudentRecap struct {
 	TotalSakit     int32     `json:"total_sakit"`
 	TotalIzin      int32     `json:"total_izin"`
 	TotalAlpa      int32     `json:"total_alpa"`
+	TotalScheduled int32     `json:"total_dijadwalkan"`
+	TotalMissing   int32     `json:"total_belum_tercatat"`
+	SourceRevision string    `json:"source_revision"`
 	AttendanceRate float64   `json:"persentase_hadir"`
 	Status         string    `json:"status_kunci"`
 	VerifiedBy     *int64    `json:"verified_by"`
@@ -51,6 +69,8 @@ type StaffRecap struct {
 	TotalIzin      int32     `json:"total_izin"`
 	TotalSakit     int32     `json:"total_sakit"`
 	TotalAlpa      int32     `json:"total_alpa"`
+	TotalMissing   int32     `json:"total_belum_tercatat"`
+	SourceRevision string    `json:"source_revision"`
 	AttendanceRate float64   `json:"persentase_hadir"`
 	Status         string    `json:"status_kunci"`
 	VerifiedBy     *int64    `json:"verified_by"`

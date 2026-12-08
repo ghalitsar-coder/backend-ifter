@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +23,7 @@ var (
 type User struct {
 	ID           int64
 	SchoolID     int64
+	AuthVersion  int64
 	Username     string
 	PasswordHash string
 	IsActive     bool
@@ -45,11 +45,10 @@ type LoginResult struct {
 type LoginService struct {
 	repo   Repository
 	tokens *TokenService
-	ttl    time.Duration
 }
 
-func NewLoginService(repo Repository, tokens *TokenService, ttl time.Duration) *LoginService {
-	return &LoginService{repo: repo, tokens: tokens, ttl: ttl}
+func NewLoginService(repo Repository, tokens *TokenService) *LoginService {
+	return &LoginService{repo: repo, tokens: tokens}
 }
 
 // Login verifies the password against the stored bcrypt hash and issues a
@@ -75,13 +74,13 @@ func (s *LoginService) Login(ctx context.Context, username, password string) (Lo
 		return LoginResult{}, ErrNoRole
 	}
 
-	token, err := s.tokens.Issue(strconv.FormatInt(user.ID, 10), user.Roles, user.SchoolID)
+	token, expiresAt, err := s.tokens.IssueForUser(user)
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("issue access token: %w", err)
 	}
 	return LoginResult{
 		Token:     token,
-		ExpiresAt: time.Now().Add(s.ttl).UTC().Format(time.RFC3339),
+		ExpiresAt: expiresAt.UTC().Format(time.RFC3339),
 		UserID:    user.ID,
 		Username:  user.Username,
 		Nama:      user.Nama,

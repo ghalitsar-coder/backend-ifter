@@ -69,7 +69,7 @@ func TestIssueRequiresSchool(t *testing.T) {
 }
 
 func TestParseRejectsExpiredToken(t *testing.T) {
-	svc := newTestService(-time.Minute)
+	svc := newTestService(-time.Second)
 
 	token, err := svc.Issue("user-123", nil, 1)
 	if err != nil {

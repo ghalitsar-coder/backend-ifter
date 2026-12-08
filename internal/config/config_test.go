@@ -39,6 +39,26 @@ func TestLoadRejectsShortSecret(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsExampleSigningSecret(t *testing.T) {
+	t.Setenv("APP_AUTH_JWT_SECRET", "change-me-to-at-least-32-characters-long")
+
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "auth.jwt_secret") {
+		t.Fatalf("Load() error = %v, want rejection of the example JWT secret", err)
+	}
+}
+
+func TestLoadRejectsUnboundedAccessTokenTTL(t *testing.T) {
+	t.Setenv("APP_AUTH_JWT_SECRET", strings.Repeat("s", 32))
+	for _, ttl := range []string{"500ms", "12h1s"} {
+		t.Run(ttl, func(t *testing.T) {
+			t.Setenv("APP_AUTH_ACCESS_TOKEN_TTL", ttl)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "auth.access_token_ttl") {
+				t.Fatalf("Load() error = %v, want rejection of access token TTL %s", err, ttl)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsInvalidEnv(t *testing.T) {
 	t.Setenv("APP_AUTH_JWT_SECRET", strings.Repeat("s", 32))
 	t.Setenv("APP_APP_ENV", "stagingish")

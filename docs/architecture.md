@@ -45,7 +45,8 @@ place that knows column names.
 4. `Recovery` turns a panic into a logged `500`.
 5. `CORS` answers preflight and adds origin headers.
 6. `/v1` applies `BodyLimit` and `RateLimit`.
-7. `Authenticate` parses the JWT and stores claims in the Gin context.
+7. `Authenticate` verifies the JWT. `ValidateSession` resolves the current account
+   and allowed roles in PostgreSQL before the handler uses the claims.
 8. `RequireRoles` checks the roles claim for the route.
 9. The handler decodes, calls the service, and renders the response envelope.
 

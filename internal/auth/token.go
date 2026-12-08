@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -13,11 +14,14 @@ import (
 
 var ErrInvalidToken = errors.New("invalid token")
 
-// Claims is the access-token payload. Roles and school are embedded so
-// authorization checks do not need a database round trip on every request.
+const initialAuthVersion = 1
+
+// Claims is the access-token payload. The session service checks account,
+// school, and current role assignments before authorizing a request.
 type Claims struct {
-	SchoolID int64    `json:"school_id"`
-	Roles    []string `json:"roles,omitempty"`
+	SchoolID    int64    `json:"school_id"`
+	Roles       []string `json:"roles,omitempty"`
+	AuthVersion int64    `json:"auth_version"`
 	jwt.RegisteredClaims
 }
 
@@ -38,16 +42,30 @@ func NewTokenService(cfg config.AuthConfig) *TokenService {
 }
 
 func (s *TokenService) Issue(subject string, roles []string, schoolID int64) (string, error) {
+	token, _, err := s.issue(subject, roles, schoolID, initialAuthVersion)
+	return token, err
+}
+
+// IssueForUser signs a token and returns the exact expiration carried by the token.
+func (s *TokenService) IssueForUser(user User) (string, time.Time, error) {
+	if user.ID <= 0 || user.AuthVersion <= 0 || !user.IsActive || len(user.Roles) == 0 {
+		return "", time.Time{}, errors.New("active user with roles and an auth version is required")
+	}
+	return s.issue(strconv.FormatInt(user.ID, 10), user.Roles, user.SchoolID, user.AuthVersion)
+}
+
+func (s *TokenService) issue(subject string, roles []string, schoolID, authVersion int64) (string, time.Time, error) {
 	if subject == "" {
-		return "", errors.New("token subject is required")
+		return "", time.Time{}, errors.New("token subject is required")
 	}
 	if schoolID <= 0 {
-		return "", errors.New("token school is required")
+		return "", time.Time{}, errors.New("token school is required")
 	}
 	now := time.Now()
 	claims := Claims{
-		SchoolID: schoolID,
-		Roles:    roles,
+		SchoolID:    schoolID,
+		Roles:       roles,
+		AuthVersion: authVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   subject,
 			Issuer:    s.issuer,
@@ -61,9 +79,9 @@ func (s *TokenService) Issue(subject string, roles []string, schoolID int64) (st
 
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
 	if err != nil {
-		return "", fmt.Errorf("sign token: %w", err)
+		return "", time.Time{}, fmt.Errorf("sign token: %w", err)
 	}
-	return token, nil
+	return token, claims.ExpiresAt.Time, nil
 }
 
 func (s *TokenService) Parse(raw string) (*Claims, error) {
@@ -72,7 +90,6 @@ func (s *TokenService) Parse(raw string) (*Claims, error) {
 		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
 		jwt.WithIssuer(s.issuer),
 		jwt.WithExpirationRequired(),
-		jwt.WithLeeway(30 * time.Second),
 	}
 	if s.audience != "" {
 		opts = append(opts, jwt.WithAudience(s.audience))

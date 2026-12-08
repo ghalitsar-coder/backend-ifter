@@ -11,16 +11,26 @@ import (
 	"github.com/ghalitsar-coder/backend-ifter/internal/transport/http/response"
 )
 
-// RateLimit is a per-client fixed-window limiter.
-//
-// shortcut: state lives in process memory, so each instance enforces its own
-// budget. Move the counter to Redis before running more than one API replica.
+// RateLimit applies a public request budget using Gin's trusted proxy policy.
 func RateLimit(limit int, window time.Duration) gin.HandlerFunc {
+	return rateLimit(limit, window, func(c *gin.Context) string { return c.ClientIP() })
+}
+
+// RateLimitAccount must run after token and session validation.
+func RateLimitAccount(limit int, window time.Duration) gin.HandlerFunc {
+	return rateLimit(limit, window, func(c *gin.Context) string {
+		claims, _ := CurrentClaims(c)
+		return strconv.FormatInt(claims.SchoolID, 10) + "/" + claims.Subject
+	})
+}
+
+// Each instance enforces its own fixed-window budget.
+func rateLimit(limit int, window time.Duration, key func(*gin.Context) string) gin.HandlerFunc {
 	limiter := newWindowLimiter(limit, window)
 	return func(c *gin.Context) {
-		allowed, retryAfter := limiter.allow(c.ClientIP(), time.Now())
+		allowed, retryAfter := limiter.allow(key(c), time.Now())
 		if !allowed {
-			c.Header("Retry-After", strconv.Itoa(int(retryAfter.Seconds())+1))
+			c.Header("Retry-After", strconv.FormatInt(int64((retryAfter+time.Second-1)/time.Second), 10))
 			response.Error(c, http.StatusTooManyRequests, "rate_limited", "too many requests")
 			return
 		}

@@ -62,7 +62,7 @@ func (h *attendanceHandler) GetSession(c *gin.Context) {
 		return
 	}
 
-	detail, err := h.service.GetSession(c.Request.Context(), actor.SchoolID, id)
+	detail, err := h.service.GetSession(c.Request.Context(), actor, id)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -125,7 +125,7 @@ func (h *attendanceHandler) ListClasses(c *gin.Context) {
 		return
 	}
 
-	classes, err := h.service.ListClasses(c.Request.Context(), actor.SchoolID)
+	classes, err := h.service.ListClasses(c.Request.Context(), actor)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -149,14 +149,20 @@ func (h *attendanceHandler) actor(c *gin.Context) (attendance.Actor, bool) {
 		return attendance.Actor{}, false
 	}
 
-	manage := false
+	actor := attendance.Actor{UserID: userID, SchoolID: claims.SchoolID}
 	for _, role := range claims.Roles {
-		if role == "tu" || role == "admin" {
-			manage = true
-			break
+		switch role {
+		case "tu", "admin":
+			actor.Manage = true
+		case "kepala_sekolah":
+			actor.ReadSchool = true
+		case "guru":
+			actor.Teacher = true
+		case "kesiswaan":
+			actor.ClassDirectory = true
 		}
 	}
-	return attendance.Actor{UserID: userID, SchoolID: claims.SchoolID, Manage: manage}, true
+	return actor, true
 }
 
 func (h *attendanceHandler) writeError(c *gin.Context, err error) {
@@ -169,22 +175,32 @@ func (h *attendanceHandler) writeError(c *gin.Context, err error) {
 		response.Error(c, http.StatusForbidden, "forbidden", "not allowed to record attendance for this class")
 	case errors.Is(err, attendance.ErrLocked):
 		response.Error(c, http.StatusConflict, "locked", "attendance session is locked")
+	case errors.Is(err, attendance.ErrRecapLocked):
+		response.Error(c, http.StatusConflict, "recap_locked", "the verified monthly recap locks attendance for this class")
+	case errors.Is(err, attendance.ErrConflict):
+		response.Error(c, http.StatusConflict, "attendance_conflict", "attendance changed since the displayed revision")
+	case errors.Is(err, attendance.ErrIncomplete):
+		response.Error(c, http.StatusConflict, "incomplete_attendance", "every student in a nonempty roster must be recorded before locking")
 	case errors.Is(err, attendance.ErrInvalidClass):
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_class", "class_id is required")
 	case errors.Is(err, attendance.ErrInvalidSubject):
-		response.Error(c, http.StatusUnprocessableEntity, "invalid_subject", "class_subject_id must be positive")
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_subject", "class_subject_id must identify a subject in this class")
 	case errors.Is(err, attendance.ErrInvalidDate):
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_date", "tanggal must be YYYY-MM-DD")
+	case errors.Is(err, attendance.ErrDateOutsidePeriod):
+		response.Error(c, http.StatusUnprocessableEntity, "date_outside_period", "tanggal must fall within the class academic period")
 	case errors.Is(err, attendance.ErrInvalidStudent):
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_student", "student_id must be positive")
 	case errors.Is(err, attendance.ErrInvalidStatus):
 		response.Error(c, http.StatusUnprocessableEntity, "invalid_status", "status must be hadir, sakit, izin, or alpa")
+	case errors.Is(err, attendance.ErrInvalidRevision):
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_revision", "revision is required and must be nonnegative")
 	case errors.Is(err, attendance.ErrEmptyAttendances):
 		response.Error(c, http.StatusUnprocessableEntity, "empty_attendances", "attendances must not be empty")
 	case errors.Is(err, attendance.ErrDuplicateStudent):
 		response.Error(c, http.StatusUnprocessableEntity, "duplicate_student", "each student may appear only once")
 	case errors.Is(err, attendance.ErrStudentNotEnrolled):
-		response.Error(c, http.StatusUnprocessableEntity, "student_not_enrolled", "every student must be actively enrolled in the class")
+		response.Error(c, http.StatusUnprocessableEntity, "student_not_enrolled", "every student must belong to the session roster")
 	default:
 		h.log.Error("attendance_request_failed", "request_id", response.RequestID(c), "error", err)
 		response.Error(c, http.StatusInternalServerError, "internal_error", "internal server error")

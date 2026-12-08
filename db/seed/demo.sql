@@ -42,10 +42,10 @@ INSERT INTO students (id, nis, nama, jenis_kelamin) OVERRIDING SYSTEM VALUE VALU
     (3, '0003', 'Citra Lestari', 'P')
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO class_enrollments (id, class_id, student_id) OVERRIDING SYSTEM VALUE VALUES
-    (1, 1, 1),
-    (2, 1, 2),
-    (3, 1, 3)
+INSERT INTO class_enrollments (id, class_id, student_id, tgl_masuk) OVERRIDING SYSTEM VALUE VALUES
+    (1, 1, 1, DATE '2026-07-01'),
+    (2, 1, 2, DATE '2026-07-01'),
+    (3, 1, 3, DATE '2026-07-01')
 ON CONFLICT (id) DO NOTHING;
 
 SELECT setval(pg_get_serial_sequence('users', 'id'), (SELECT max(id) FROM users));

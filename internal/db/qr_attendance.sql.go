@@ -216,6 +216,50 @@ func (q *Queries) GetQRSession(ctx context.Context, arg GetQRSessionParams) (Get
 	return i, err
 }
 
+const lockQRScanTarget = `-- name: LockQRScanTarget :one
+SELECT qr.status
+FROM qr_sessions qr
+JOIN staff st ON st.id = $1 AND st.is_active
+JOIN users u ON u.id = st.user_id AND u.school_id = qr.school_id AND u.is_active
+WHERE qr.id = $2
+  AND qr.school_id = $3
+  AND qr.tanggal = $4
+  AND qr.tipe_sesi = $5
+FOR SHARE OF qr, st, u
+`
+
+type LockQRScanTargetParams struct {
+	StaffID   int64     `json:"staff_id"`
+	SessionID int64     `json:"session_id"`
+	SchoolID  int64     `json:"school_id"`
+	Tanggal   time.Time `json:"tanggal"`
+	TipeSesi  string    `json:"tipe_sesi"`
+}
+
+func (q *Queries) LockQRScanTarget(ctx context.Context, arg LockQRScanTargetParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockQRScanTarget,
+		arg.StaffID,
+		arg.SessionID,
+		arg.SchoolID,
+		arg.Tanggal,
+		arg.TipeSesi,
+	)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
+const lockRecapSchool = `-- name: LockRecapSchool :one
+SELECT id FROM schools WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockRecapSchool(ctx context.Context, schoolID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, lockRecapSchool, schoolID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const recordStaffCheckIn = `-- name: RecordStaffCheckIn :one
 INSERT INTO staff_attendances (
     staff_id, masuk_session_id, tanggal, jam_masuk, status, metode
@@ -309,4 +353,42 @@ func (q *Queries) RecordStaffCheckOut(ctx context.Context, arg RecordStaffCheckO
 		&i.Status,
 	)
 	return i, err
+}
+
+const schoolQRTimeZone = `-- name: SchoolQRTimeZone :one
+SELECT time_zone FROM schools WHERE id = $1
+`
+
+func (q *Queries) SchoolQRTimeZone(ctx context.Context, schoolID int64) (string, error) {
+	row := q.db.QueryRow(ctx, schoolQRTimeZone, schoolID)
+	var time_zone string
+	err := row.Scan(&time_zone)
+	return time_zone, err
+}
+
+const staffQRPeriodLocked = `-- name: StaffQRPeriodLocked :one
+SELECT EXISTS (
+    SELECT 1
+    FROM staff_attendance_recaps r
+    JOIN staff st ON st.id = r.staff_id
+    JOIN users u ON u.id = st.user_id
+    WHERE r.staff_id = $1
+      AND u.school_id = $2
+      AND r.bulan = EXTRACT(MONTH FROM $3::date)
+      AND r.tahun = EXTRACT(YEAR FROM $3::date)
+      AND r.status_kunci = 'dikunci'
+)::boolean
+`
+
+type StaffQRPeriodLockedParams struct {
+	StaffID  int64     `json:"staff_id"`
+	SchoolID int64     `json:"school_id"`
+	Tanggal  time.Time `json:"tanggal"`
+}
+
+func (q *Queries) StaffQRPeriodLocked(ctx context.Context, arg StaffQRPeriodLockedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, staffQRPeriodLocked, arg.StaffID, arg.SchoolID, arg.Tanggal)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

@@ -75,9 +75,6 @@ func TestPostgresQRAttendanceIntegration(t *testing.T) {
 	if err != nil || open.ID != checkout.ID {
 		t.Fatalf("FindOpenSession() = %+v, %v; want next checkout", open, err)
 	}
-	if err := repo.CloseSession(ctx, checkout.ID, schoolID); err != nil {
-		t.Fatalf("CloseSession(checkout) error = %v", err)
-	}
 	if staff, err := repo.FindActiveStaff(ctx, 2, schoolID); err != nil || staff != staffID {
 		t.Fatalf("FindActiveStaff() = %d, %v; want %d", staff, err, staffID)
 	}
@@ -86,18 +83,39 @@ func TestPostgresQRAttendanceIntegration(t *testing.T) {
 	}
 
 	scannedAt := time.Date(2097, 11, 16, 7, 45, 0, 0, time.UTC)
-	if err := repo.CheckIn(ctx, staffID, session.ID, date, scannedAt, "terlambat"); err != nil {
+	var recapID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO staff_attendance_recaps (staff_id, bulan, tahun, status_kunci)
+		VALUES ($1, 11, 2097, 'dikunci') RETURNING id`, staffID).Scan(&recapID); err != nil {
+		t.Fatal(err)
+	}
+	removeRecap := func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM staff_attendance_recaps WHERE id = $1`, recapID); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(removeRecap)
+	if err := repo.CheckIn(ctx, schoolID, staffID, session.ID, date, scannedAt, "terlambat"); !errors.Is(err, ErrPeriodLocked) {
+		t.Fatalf("CheckIn with locked recap = %v, want locked period", err)
+	}
+	removeRecap()
+	if err := repo.CheckIn(ctx, schoolID, staffID, session.ID, date, scannedAt, "terlambat"); err != nil {
 		t.Fatalf("CheckIn() error = %v", err)
 	}
-	if err := repo.CheckIn(ctx, staffID, session.ID, date, scannedAt, "hadir"); !errors.Is(err, pgx.ErrNoRows) {
+	if err := repo.CheckIn(ctx, schoolID, staffID, session.ID, date, scannedAt, "hadir"); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("duplicate CheckIn() error = %v, want ErrNoRows", err)
 	}
 	checkOutAt := scannedAt.Add(8 * time.Hour)
-	if err := repo.CheckOut(ctx, staffID, session.ID, date, checkOutAt); err != nil {
+	if err := repo.CheckOut(ctx, schoolID, staffID, checkout.ID, date, checkOutAt); err != nil {
 		t.Fatalf("CheckOut() error = %v", err)
 	}
-	if err := repo.CheckOut(ctx, staffID, session.ID, date, checkOutAt); !errors.Is(err, pgx.ErrNoRows) {
+	if err := repo.CheckOut(ctx, schoolID, staffID, checkout.ID, date, checkOutAt); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("duplicate CheckOut() error = %v, want ErrNoRows", err)
+	}
+	if err := repo.CloseSession(ctx, checkout.ID, schoolID); err != nil {
+		t.Fatalf("CloseSession(checkout) error = %v", err)
+	}
+	if err := repo.CheckOut(ctx, schoolID, staffID, checkout.ID, date, checkOutAt); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("CheckOut after close = %v, want closed session", err)
 	}
 	if err := repo.CloseSession(ctx, session.ID, schoolID); err != nil {
 		t.Fatalf("CloseSession() error = %v", err)

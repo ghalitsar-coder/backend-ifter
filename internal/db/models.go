@@ -7,6 +7,7 @@ package db
 import (
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -29,6 +30,11 @@ type AttendanceSession struct {
 	Tanggal        time.Time `json:"tanggal"`
 	IsLocked       bool      `json:"is_locked"`
 	CreatedAt      time.Time `json:"created_at"`
+}
+
+type AttendanceSessionRoster struct {
+	SessionID int64 `json:"session_id"`
+	StudentID int64 `json:"student_id"`
 }
 
 type Class struct {
@@ -82,6 +88,24 @@ type DisciplineInspection struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+type DisciplineSchoolStudent struct {
+	StudentID int64 `json:"student_id"`
+	SchoolID  int64 `json:"school_id"`
+}
+
+type DisciplineScopedViolation struct {
+	ID              int64     `json:"id"`
+	SchoolID        int64     `json:"school_id"`
+	InspectionID    *int64    `json:"inspection_id"`
+	StudentID       int64     `json:"student_id"`
+	ViolationTypeID int64     `json:"violation_type_id"`
+	Poin            int32     `json:"poin"`
+	Keterangan      *string   `json:"keterangan"`
+	TindakLanjut    *string   `json:"tindak_lanjut"`
+	Tanggal         time.Time `json:"tanggal"`
+	CreatedAt       time.Time `json:"created_at"`
+}
+
 type Holiday struct {
 	ID             int64     `json:"id"`
 	AcademicYearID int64     `json:"academic_year_id"`
@@ -125,6 +149,11 @@ type QrSession struct {
 	SchoolID       int64       `json:"school_id"`
 }
 
+type RevokedAccessToken struct {
+	TokenID   uuid.UUID `json:"token_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type Role struct {
 	ID        int64     `json:"id"`
 	Kode      string    `json:"kode"`
@@ -139,6 +168,7 @@ type School struct {
 	Nama      string    `json:"nama"`
 	Jenjang   string    `json:"jenjang"`
 	CreatedAt time.Time `json:"created_at"`
+	TimeZone  string    `json:"time_zone"`
 }
 
 type Staff struct {
@@ -168,20 +198,22 @@ type StaffAttendance struct {
 }
 
 type StaffAttendanceRecap struct {
-	ID              int64          `json:"id"`
-	StaffID         int64          `json:"staff_id"`
-	VerifiedBy      *int64         `json:"verified_by"`
-	Bulan           int16          `json:"bulan"`
-	Tahun           int16          `json:"tahun"`
-	TotalHariKerja  int32          `json:"total_hari_kerja"`
-	TotalHadir      int32          `json:"total_hadir"`
-	TotalTerlambat  int32          `json:"total_terlambat"`
-	TotalIzin       int32          `json:"total_izin"`
-	TotalSakit      int32          `json:"total_sakit"`
-	TotalAlpa       int32          `json:"total_alpa"`
-	PersentaseHadir pgtype.Numeric `json:"persentase_hadir"`
-	StatusKunci     string         `json:"status_kunci"`
-	CreatedAt       time.Time      `json:"created_at"`
+	ID                 int64          `json:"id"`
+	StaffID            int64          `json:"staff_id"`
+	VerifiedBy         *int64         `json:"verified_by"`
+	Bulan              int16          `json:"bulan"`
+	Tahun              int16          `json:"tahun"`
+	TotalHariKerja     int32          `json:"total_hari_kerja"`
+	TotalHadir         int32          `json:"total_hadir"`
+	TotalTerlambat     int32          `json:"total_terlambat"`
+	TotalIzin          int32          `json:"total_izin"`
+	TotalSakit         int32          `json:"total_sakit"`
+	TotalAlpa          int32          `json:"total_alpa"`
+	PersentaseHadir    pgtype.Numeric `json:"persentase_hadir"`
+	StatusKunci        string         `json:"status_kunci"`
+	CreatedAt          time.Time      `json:"created_at"`
+	TotalBelumTercatat int32          `json:"total_belum_tercatat"`
+	SourceRevision     *string        `json:"source_revision"`
 }
 
 type Student struct {
@@ -202,22 +234,54 @@ type StudentAttendance struct {
 	Status     string    `json:"status"`
 	Keterangan *string   `json:"keterangan"`
 	CreatedAt  time.Time `json:"created_at"`
+	Revision   int64     `json:"revision"`
 }
 
 type StudentAttendanceRecap struct {
-	ID              int64          `json:"id"`
-	StudentID       int64          `json:"student_id"`
-	ClassID         int64          `json:"class_id"`
-	VerifiedBy      *int64         `json:"verified_by"`
-	Bulan           int16          `json:"bulan"`
-	Tahun           int16          `json:"tahun"`
-	TotalHadir      int32          `json:"total_hadir"`
-	TotalSakit      int32          `json:"total_sakit"`
-	TotalIzin       int32          `json:"total_izin"`
-	TotalAlpa       int32          `json:"total_alpa"`
-	PersentaseHadir pgtype.Numeric `json:"persentase_hadir"`
-	StatusKunci     string         `json:"status_kunci"`
-	CreatedAt       time.Time      `json:"created_at"`
+	ID                 int64          `json:"id"`
+	StudentID          int64          `json:"student_id"`
+	ClassID            int64          `json:"class_id"`
+	VerifiedBy         *int64         `json:"verified_by"`
+	Bulan              int16          `json:"bulan"`
+	Tahun              int16          `json:"tahun"`
+	TotalHadir         int32          `json:"total_hadir"`
+	TotalSakit         int32          `json:"total_sakit"`
+	TotalIzin          int32          `json:"total_izin"`
+	TotalAlpa          int32          `json:"total_alpa"`
+	PersentaseHadir    pgtype.Numeric `json:"persentase_hadir"`
+	StatusKunci        string         `json:"status_kunci"`
+	CreatedAt          time.Time      `json:"created_at"`
+	TotalDijadwalkan   int32          `json:"total_dijadwalkan"`
+	TotalBelumTercatat int32          `json:"total_belum_tercatat"`
+	SourceRevision     *string        `json:"source_revision"`
+}
+
+type StudentRecapDailySource struct {
+	SchoolID           int64       `json:"school_id"`
+	ClassID            int64       `json:"class_id"`
+	StudentID          int64       `json:"student_id"`
+	SessionID          int64       `json:"session_id"`
+	Tanggal            time.Time   `json:"tanggal"`
+	Status             interface{} `json:"status"`
+	Keterangan         interface{} `json:"keterangan"`
+	IsLocked           bool        `json:"is_locked"`
+	AttendanceRevision int64       `json:"attendance_revision"`
+}
+
+type StudentRecapSourceTotal struct {
+	SchoolID           int64          `json:"school_id"`
+	ClassID            int64          `json:"class_id"`
+	StudentID          int64          `json:"student_id"`
+	Bulan              int16          `json:"bulan"`
+	Tahun              int16          `json:"tahun"`
+	TotalDijadwalkan   int32          `json:"total_dijadwalkan"`
+	TotalBelumTercatat int32          `json:"total_belum_tercatat"`
+	TotalHadir         int32          `json:"total_hadir"`
+	TotalSakit         int32          `json:"total_sakit"`
+	TotalIzin          int32          `json:"total_izin"`
+	TotalAlpa          int32          `json:"total_alpa"`
+	PersentaseHadir    pgtype.Numeric `json:"persentase_hadir"`
+	SourceRevision     string         `json:"source_revision"`
 }
 
 type StudentViolation struct {
@@ -231,6 +295,7 @@ type StudentViolation struct {
 	TindakLanjut    *string   `json:"tindak_lanjut"`
 	Tanggal         time.Time `json:"tanggal"`
 	CreatedAt       time.Time `json:"created_at"`
+	IncidentClassID *int64    `json:"incident_class_id"`
 }
 
 type Subject struct {
@@ -248,6 +313,7 @@ type User struct {
 	IsActive     bool      `json:"is_active"`
 	CreatedAt    time.Time `json:"created_at"`
 	SchoolID     int64     `json:"school_id"`
+	AuthVersion  int64     `json:"auth_version"`
 }
 
 type UserRole struct {

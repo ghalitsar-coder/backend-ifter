@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/attendance"
@@ -151,8 +152,12 @@ func (f fakeLoginRepository) FindByUsername(context.Context, string) (auth.User,
 // called.
 type classesRepository struct{ attendance.Repository }
 
-func (classesRepository) ListClasses(context.Context, int64) ([]attendance.Class, error) {
+func (classesRepository) ListClasses(context.Context, int64, *int64) ([]attendance.Class, error) {
 	return []attendance.Class{{ID: 1, NamaKelas: "1A", Tingkat: 1}}, nil
+}
+
+func (classesRepository) StaffIDByUserID(context.Context, int64, int64) (int64, error) {
+	return 1, nil
 }
 
 type fakeRegisterRepository struct {
@@ -181,10 +186,15 @@ func testAuthDeps(t *testing.T) Deps {
 		AccessTokenTTL: time.Hour,
 	})
 	deps.Tokens = tokens
+	deps.Sessions = auth.NewSessionService(&routerSessionRepository{
+		roles:   []string{"guru", "tu", "admin", "kepala_sekolah", "kesiswaan"},
+		revoked: make(map[uuid.UUID]bool),
+	})
 	deps.Auth = auth.NewLoginService(
 		fakeLoginRepository{user: auth.User{
 			ID:           1,
 			SchoolID:     1,
+			AuthVersion:  1,
 			Username:     "guru1",
 			PasswordHash: string(hash),
 			IsActive:     true,
@@ -192,13 +202,89 @@ func testAuthDeps(t *testing.T) Deps {
 			Roles:        []string{"guru"},
 		}},
 		tokens,
-		time.Hour,
 	)
 	deps.Attendance = attendance.NewService(classesRepository{})
 	deps.Register = auth.NewRegisterService(fakeRegisterRepository{
 		created: auth.RegisterResult{UserID: 7, SchoolID: 2, Username: "admin@sekolah.sch.id"},
-	}, tokens, time.Hour)
+	}, tokens)
 	return deps
+}
+
+type routerSessionRepository struct {
+	roles     []string
+	revoked   map[uuid.UUID]bool
+	err       error
+	revokeErr error
+}
+
+func (r *routerSessionRepository) FindSessionRoles(_ context.Context, _, _, _ int64, tokenID uuid.UUID) ([]string, error) {
+	if r.revoked[tokenID] {
+		return nil, nil
+	}
+	return r.roles, r.err
+}
+
+func (r *routerSessionRepository) RevokeSessionToken(_ context.Context, tokenID uuid.UUID, _ time.Time) error {
+	if r.revokeErr != nil {
+		return r.revokeErr
+	}
+	r.revoked[tokenID] = true
+	return nil
+}
+
+func TestRouterChecksLiveSessionAndRevokesOnLogout(t *testing.T) {
+	deps := testAuthDeps(t)
+	sessions := &routerSessionRepository{roles: []string{"guru"}, revoked: make(map[uuid.UUID]bool)}
+	deps.Sessions = auth.NewSessionService(sessions)
+	raw, err := deps.Tokens.(*auth.TokenService).Issue("1", []string{"guru", "admin"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := New(deps)
+	request := func(method, path string, want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, jsonRequest(method, path, "", "Bearer "+raw))
+		if rec.Code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, rec.Code, want, rec.Body)
+		}
+		if method == http.MethodPost && want == http.StatusOK {
+			var body struct {
+				Data struct {
+					Revoked bool `json:"revoked"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || !body.Data.Revoked {
+				t.Fatalf("logout response must acknowledge revocation in an envelope: %s (%v)", rec.Body, err)
+			}
+		}
+	}
+	request(http.MethodGet, "/v1/auth/session", http.StatusOK)
+	request(http.MethodGet, "/v1/admin/ping", http.StatusForbidden)
+	sessions.err = errors.New("database unavailable")
+	request(http.MethodGet, "/v1/auth/session", http.StatusServiceUnavailable)
+	sessions.err = nil
+	sessions.revokeErr = errors.New("database unavailable")
+	request(http.MethodPost, "/v1/auth/logout", http.StatusServiceUnavailable)
+	request(http.MethodGet, "/v1/auth/session", http.StatusOK)
+	sessions.revokeErr = nil
+	request(http.MethodPost, "/v1/auth/logout", http.StatusOK)
+	request(http.MethodGet, "/v1/auth/session", http.StatusUnauthorized)
+	request(http.MethodGet, "/v1/classes", http.StatusUnauthorized)
+}
+
+func TestRouterDoesNotRegisterProtectedRoutesWithoutSessionStore(t *testing.T) {
+	deps := testAuthDeps(t)
+	deps.Sessions = nil
+	raw, err := deps.Tokens.(*auth.TokenService).Issue("1", []string{"admin"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	New(deps).ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/admin/ping", "", "Bearer "+raw))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("admin ping without session store = %d, want %d", rec.Code, http.StatusNotFound)
+	}
 }
 
 func TestRouterLoginIsPublicAndClassesRequireBearer(t *testing.T) {
@@ -271,11 +357,11 @@ func (routeRecapRepository) ListStudentRecaps(context.Context, int64, int16, int
 	return []recap.StudentRecap{}, nil
 }
 
-func (routeRecapRepository) ListStudentRecapsLive(context.Context, int64, int16, int16) ([]recap.StudentRecap, error) {
+func (routeRecapRepository) ListStudentRecapsLive(context.Context, int64, int16, int16, recap.StudentReadScope) ([]recap.StudentRecap, error) {
 	return []recap.StudentRecap{}, nil
 }
 
-func (routeRecapRepository) ListStudentDailyAttendances(context.Context, int64, int64, int16, int16) ([]recap.StudentDailyAttendance, error) {
+func (routeRecapRepository) ListStudentDailyAttendances(context.Context, int64, int64, int16, int16, recap.StudentReadScope) ([]recap.StudentDailyAttendance, error) {
 	return []recap.StudentDailyAttendance{}, nil
 }
 
@@ -283,7 +369,7 @@ func (routeRecapRepository) StudentRecapStatus(context.Context, int64, int64) (s
 	return "draft", nil
 }
 
-func (routeRecapRepository) VerifyStudentRecap(context.Context, int64, int64, int64) (recap.Verification, error) {
+func (routeRecapRepository) VerifyStudentRecap(context.Context, int64, int64, int64, string) (recap.Verification, error) {
 	return recap.Verification{}, nil
 }
 
@@ -299,7 +385,7 @@ func (routeRecapRepository) StaffRecapStatus(context.Context, int64, int64) (str
 	return "draft", nil
 }
 
-func (routeRecapRepository) VerifyStaffRecap(context.Context, int64, int64, int64) (recap.Verification, error) {
+func (routeRecapRepository) VerifyStaffRecap(context.Context, int64, int64, int64, string) (recap.Verification, error) {
 	return recap.Verification{}, nil
 }
 
@@ -381,6 +467,10 @@ func TestStaffRecapRoutesRequireTUOrAdmin(t *testing.T) {
 
 type routeQRRepository struct{}
 
+func (routeQRRepository) SchoolTimeZone(context.Context, int64) (string, error) {
+	return "Asia/Jakarta", nil
+}
+
 func (routeQRRepository) FindOpenSession(_ context.Context, schoolID int64, _ time.Time, _ string) (qrattendance.SessionRecord, error) {
 	return qrattendance.SessionRecord{Session: qrattendance.Session{ID: 1, Status: "aktif"}, SchoolID: schoolID, TokenSecret: "hidden"}, nil
 }
@@ -398,10 +488,10 @@ func (routeQRRepository) GetSession(context.Context, int64, int64) (qrattendance
 
 func (routeQRRepository) CloseSession(context.Context, int64, int64) error             { return nil }
 func (routeQRRepository) FindActiveStaff(context.Context, int64, int64) (int64, error) { return 1, nil }
-func (routeQRRepository) CheckIn(context.Context, int64, int64, time.Time, time.Time, string) error {
+func (routeQRRepository) CheckIn(context.Context, int64, int64, int64, time.Time, time.Time, string) error {
 	return nil
 }
-func (routeQRRepository) CheckOut(context.Context, int64, int64, time.Time, time.Time) error {
+func (routeQRRepository) CheckOut(context.Context, int64, int64, int64, time.Time, time.Time) error {
 	return nil
 }
 

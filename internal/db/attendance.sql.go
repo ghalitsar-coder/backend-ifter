@@ -10,6 +10,23 @@ import (
 	"time"
 )
 
+const attendanceSessionReadyToLock = `-- name: AttendanceSessionReadyToLock :one
+SELECT EXISTS (
+    SELECT 1 FROM attendance_session_roster r WHERE r.session_id = $1
+) AND NOT EXISTS (
+    SELECT 1 FROM attendance_session_roster sr
+    LEFT JOIN student_attendances sa ON sa.session_id = sr.session_id AND sa.student_id = sr.student_id
+    WHERE sr.session_id = $1 AND sa.id IS NULL
+)
+`
+
+func (q *Queries) AttendanceSessionReadyToLock(ctx context.Context, sessionID int64) (*bool, error) {
+	row := q.db.QueryRow(ctx, attendanceSessionReadyToLock, sessionID)
+	var column_1 *bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const canRecordAttendance = `-- name: CanRecordAttendance :one
 SELECT EXISTS (
     SELECT 1
@@ -59,6 +76,77 @@ func (q *Queries) CanRecordAttendance(ctx context.Context, arg CanRecordAttendan
 	return exists, err
 }
 
+const classAttendanceDateAllowed = `-- name: ClassAttendanceDateAllowed :one
+SELECT EXISTS (
+    SELECT 1 FROM classes c
+    JOIN academic_years ay ON ay.id = c.academic_year_id
+    WHERE c.id = $1
+      AND ay.school_id = $2
+      AND $3::date BETWEEN ay.tgl_mulai AND ay.tgl_selesai
+)
+`
+
+type ClassAttendanceDateAllowedParams struct {
+	ClassID  int64     `json:"class_id"`
+	SchoolID int64     `json:"school_id"`
+	Tanggal  time.Time `json:"tanggal"`
+}
+
+func (q *Queries) ClassAttendanceDateAllowed(ctx context.Context, arg ClassAttendanceDateAllowedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, classAttendanceDateAllowed, arg.ClassID, arg.SchoolID, arg.Tanggal)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const classAttendanceMonthLocked = `-- name: ClassAttendanceMonthLocked :one
+SELECT EXISTS (
+    SELECT 1 FROM student_attendance_recaps r
+    JOIN classes c ON c.id = r.class_id
+    JOIN academic_years ay ON ay.id = c.academic_year_id
+    WHERE r.class_id = $1 AND r.status_kunci = 'dikunci'
+      AND ay.school_id = $2
+      AND r.tahun = EXTRACT(YEAR FROM $3::date)::smallint
+      AND r.bulan = EXTRACT(MONTH FROM $3::date)::smallint
+)
+`
+
+type ClassAttendanceMonthLockedParams struct {
+	ClassID  int64     `json:"class_id"`
+	SchoolID int64     `json:"school_id"`
+	Tanggal  time.Time `json:"tanggal"`
+}
+
+func (q *Queries) ClassAttendanceMonthLocked(ctx context.Context, arg ClassAttendanceMonthLockedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, classAttendanceMonthLocked, arg.ClassID, arg.SchoolID, arg.Tanggal)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const classHasAttendanceSubject = `-- name: ClassHasAttendanceSubject :one
+SELECT EXISTS (
+    SELECT 1 FROM class_subjects cs
+    JOIN classes c ON c.id = cs.class_id
+    JOIN academic_years ay ON ay.id = c.academic_year_id
+    WHERE cs.id = $1 AND c.id = $2
+      AND ay.school_id = $3
+)
+`
+
+type ClassHasAttendanceSubjectParams struct {
+	SubjectID int64 `json:"subject_id"`
+	ClassID   int64 `json:"class_id"`
+	SchoolID  int64 `json:"school_id"`
+}
+
+func (q *Queries) ClassHasAttendanceSubject(ctx context.Context, arg ClassHasAttendanceSubjectParams) (bool, error) {
+	row := q.db.QueryRow(ctx, classHasAttendanceSubject, arg.SubjectID, arg.ClassID, arg.SchoolID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const classInSchool = `-- name: ClassInSchool :one
 SELECT EXISTS (
     SELECT 1
@@ -80,41 +168,29 @@ func (q *Queries) ClassInSchool(ctx context.Context, arg ClassInSchoolParams) (b
 	return exists, err
 }
 
-const countEnrolledStudents = `-- name: CountEnrolledStudents :one
+const countAttendanceRosterStudents = `-- name: CountAttendanceRosterStudents :one
 SELECT count(*)
-FROM class_enrollments
-WHERE class_id = $1
-  AND status = 'aktif'
+FROM attendance_session_roster
+WHERE session_id = $1
   AND student_id = ANY($2::bigint[])
 `
 
-type CountEnrolledStudentsParams struct {
-	ClassID    int64   `json:"class_id"`
+type CountAttendanceRosterStudentsParams struct {
+	SessionID  int64   `json:"session_id"`
 	StudentIds []int64 `json:"student_ids"`
 }
 
-func (q *Queries) CountEnrolledStudents(ctx context.Context, arg CountEnrolledStudentsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countEnrolledStudents, arg.ClassID, arg.StudentIds)
+func (q *Queries) CountAttendanceRosterStudents(ctx context.Context, arg CountAttendanceRosterStudentsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAttendanceRosterStudents, arg.SessionID, arg.StudentIds)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
 const createAttendanceSession = `-- name: CreateAttendanceSession :one
-WITH inserted AS (
-    INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal)
-    VALUES ($1, $2, $3, $4)
-    ON CONFLICT DO NOTHING
-    RETURNING id, class_id, class_subject_id, recorded_by, tanggal, is_locked, created_at
-)
-SELECT id, class_id, class_subject_id, recorded_by, tanggal, is_locked, created_at FROM inserted
-UNION ALL
-SELECT s.id, s.class_id, s.class_subject_id, s.recorded_by, s.tanggal, s.is_locked, s.created_at
-FROM attendance_sessions s
-WHERE s.class_id = $1
-  AND s.tanggal = $4
-  AND s.class_subject_id IS NOT DISTINCT FROM $2
-LIMIT 1
+INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal)
+VALUES ($1, $2, $3, $4)
+RETURNING id, class_id, class_subject_id, recorded_by, tanggal, is_locked, created_at
 `
 
 type CreateAttendanceSessionParams struct {
@@ -124,24 +200,42 @@ type CreateAttendanceSessionParams struct {
 	Tanggal        time.Time `json:"tanggal"`
 }
 
-type CreateAttendanceSessionRow struct {
-	ID             int64     `json:"id"`
-	ClassID        int64     `json:"class_id"`
-	ClassSubjectID *int64    `json:"class_subject_id"`
-	RecordedBy     int64     `json:"recorded_by"`
-	Tanggal        time.Time `json:"tanggal"`
-	IsLocked       bool      `json:"is_locked"`
-	CreatedAt      time.Time `json:"created_at"`
-}
-
-func (q *Queries) CreateAttendanceSession(ctx context.Context, arg CreateAttendanceSessionParams) (CreateAttendanceSessionRow, error) {
+func (q *Queries) CreateAttendanceSession(ctx context.Context, arg CreateAttendanceSessionParams) (AttendanceSession, error) {
 	row := q.db.QueryRow(ctx, createAttendanceSession,
 		arg.ClassID,
 		arg.ClassSubjectID,
 		arg.RecordedBy,
 		arg.Tanggal,
 	)
-	var i CreateAttendanceSessionRow
+	var i AttendanceSession
+	err := row.Scan(
+		&i.ID,
+		&i.ClassID,
+		&i.ClassSubjectID,
+		&i.RecordedBy,
+		&i.Tanggal,
+		&i.IsLocked,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const findAttendanceSessionByDate = `-- name: FindAttendanceSessionByDate :one
+SELECT id, class_id, class_subject_id, recorded_by, tanggal, is_locked, created_at FROM attendance_sessions
+WHERE class_id = $1
+  AND tanggal = $2
+  AND class_subject_id IS NOT DISTINCT FROM $3::bigint
+`
+
+type FindAttendanceSessionByDateParams struct {
+	ClassID        int64     `json:"class_id"`
+	Tanggal        time.Time `json:"tanggal"`
+	ClassSubjectID *int64    `json:"class_subject_id"`
+}
+
+func (q *Queries) FindAttendanceSessionByDate(ctx context.Context, arg FindAttendanceSessionByDateParams) (AttendanceSession, error) {
+	row := q.db.QueryRow(ctx, findAttendanceSessionByDate, arg.ClassID, arg.Tanggal, arg.ClassSubjectID)
+	var i AttendanceSession
 	err := row.Scan(
 		&i.ID,
 		&i.ClassID,
@@ -182,18 +276,60 @@ func (q *Queries) GetAttendanceSession(ctx context.Context, arg GetAttendanceSes
 	return i, err
 }
 
-const getAttendanceSessionLockState = `-- name: GetAttendanceSessionLockState :one
-SELECT is_locked
-FROM attendance_sessions
-WHERE id = $1
-FOR UPDATE
+const getAttendanceSessionForMutation = `-- name: GetAttendanceSessionForMutation :one
+SELECT s.id, s.class_id, s.class_subject_id, s.recorded_by, s.tanggal, s.is_locked, s.created_at FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE s.id = $1 AND s.class_id = $2
+  AND ay.school_id = $3
+FOR UPDATE OF s
 `
 
-func (q *Queries) GetAttendanceSessionLockState(ctx context.Context, id int64) (bool, error) {
-	row := q.db.QueryRow(ctx, getAttendanceSessionLockState, id)
-	var is_locked bool
-	err := row.Scan(&is_locked)
-	return is_locked, err
+type GetAttendanceSessionForMutationParams struct {
+	ID       int64 `json:"id"`
+	ClassID  int64 `json:"class_id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) GetAttendanceSessionForMutation(ctx context.Context, arg GetAttendanceSessionForMutationParams) (AttendanceSession, error) {
+	row := q.db.QueryRow(ctx, getAttendanceSessionForMutation, arg.ID, arg.ClassID, arg.SchoolID)
+	var i AttendanceSession
+	err := row.Scan(
+		&i.ID,
+		&i.ClassID,
+		&i.ClassSubjectID,
+		&i.RecordedBy,
+		&i.Tanggal,
+		&i.IsLocked,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const insertStudentAttendance = `-- name: InsertStudentAttendance :execrows
+INSERT INTO student_attendances (session_id, student_id, status, keterangan)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (session_id, student_id) DO NOTHING
+`
+
+type InsertStudentAttendanceParams struct {
+	SessionID  int64   `json:"session_id"`
+	StudentID  int64   `json:"student_id"`
+	Status     string  `json:"status"`
+	Keterangan *string `json:"keterangan"`
+}
+
+func (q *Queries) InsertStudentAttendance(ctx context.Context, arg InsertStudentAttendanceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertStudentAttendance,
+		arg.SessionID,
+		arg.StudentID,
+		arg.Status,
+		arg.Keterangan,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listActiveClasses = `-- name: ListActiveClasses :many
@@ -202,8 +338,20 @@ FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 LEFT JOIN staff s ON s.id = c.wali_kelas_id
 WHERE ay.is_active AND c.is_active AND ay.school_id = $1
+  AND (
+      $2::bigint IS NULL OR c.wali_kelas_id = $2
+      OR EXISTS (
+          SELECT 1 FROM class_subjects cs
+          WHERE cs.class_id = c.id AND cs.teacher_id = $2
+      )
+  )
 ORDER BY c.tingkat, c.nama_kelas
 `
+
+type ListActiveClassesParams struct {
+	SchoolID int64  `json:"school_id"`
+	StaffID  *int64 `json:"staff_id"`
+}
 
 type ListActiveClassesRow struct {
 	ID        int64   `json:"id"`
@@ -214,8 +362,8 @@ type ListActiveClassesRow struct {
 
 // Class picker data for the attendance form: only classes of the active
 // academic period.
-func (q *Queries) ListActiveClasses(ctx context.Context, schoolID int64) ([]ListActiveClassesRow, error) {
-	rows, err := q.db.Query(ctx, listActiveClasses, schoolID)
+func (q *Queries) ListActiveClasses(ctx context.Context, arg ListActiveClassesParams) ([]ListActiveClassesRow, error) {
+	rows, err := q.db.Query(ctx, listActiveClasses, arg.SchoolID, arg.StaffID)
 	if err != nil {
 		return nil, err
 	}
@@ -240,20 +388,21 @@ func (q *Queries) ListActiveClasses(ctx context.Context, schoolID int64) ([]List
 }
 
 const listSessionAttendances = `-- name: ListSessionAttendances :many
-SELECT st.id AS student_id, st.nis, st.nama, sa.status, sa.keterangan
-FROM class_enrollments ce
-JOIN students st ON st.id = ce.student_id
-LEFT JOIN student_attendances sa
-    ON sa.session_id = $1 AND sa.student_id = st.id
-WHERE ce.class_id = $2
-  AND ce.status = 'aktif'
-  AND st.is_active
+SELECT st.id AS student_id, st.nis, st.nama, sa.status, sa.keterangan,
+       COALESCE(sa.revision, 0)::bigint AS revision
+FROM attendance_session_roster sr
+JOIN students st ON st.id = sr.student_id
+JOIN attendance_sessions s ON s.id = sr.session_id
+JOIN classes c ON c.id = s.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+LEFT JOIN student_attendances sa ON sa.session_id = sr.session_id AND sa.student_id = sr.student_id
+WHERE sr.session_id = $1 AND ay.school_id = $2
 ORDER BY st.nama, st.id
 `
 
 type ListSessionAttendancesParams struct {
 	SessionID int64 `json:"session_id"`
-	ClassID   int64 `json:"class_id"`
+	SchoolID  int64 `json:"school_id"`
 }
 
 type ListSessionAttendancesRow struct {
@@ -262,11 +411,12 @@ type ListSessionAttendancesRow struct {
 	Nama       string  `json:"nama"`
 	Status     *string `json:"status"`
 	Keterangan *string `json:"keterangan"`
+	Revision   int64   `json:"revision"`
 }
 
-// Active roster, left-joined with this session's saved statuses.
+// The captured roster keeps students even after they transfer or leave.
 func (q *Queries) ListSessionAttendances(ctx context.Context, arg ListSessionAttendancesParams) ([]ListSessionAttendancesRow, error) {
-	rows, err := q.db.Query(ctx, listSessionAttendances, arg.SessionID, arg.ClassID)
+	rows, err := q.db.Query(ctx, listSessionAttendances, arg.SessionID, arg.SchoolID)
 	if err != nil {
 		return nil, err
 	}
@@ -280,6 +430,7 @@ func (q *Queries) ListSessionAttendances(ctx context.Context, arg ListSessionAtt
 			&i.Nama,
 			&i.Status,
 			&i.Keterangan,
+			&i.Revision,
 		); err != nil {
 			return nil, err
 		}
@@ -289,6 +440,26 @@ func (q *Queries) ListSessionAttendances(ctx context.Context, arg ListSessionAtt
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAttendanceClass = `-- name: LockAttendanceClass :one
+SELECT c.id FROM classes c
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE c.id = $1 AND ay.school_id = $2
+FOR NO KEY UPDATE OF c FOR SHARE OF ay
+`
+
+type LockAttendanceClassParams struct {
+	ClassID  int64 `json:"class_id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+// Class is locked before any session or recap in the same transaction.
+func (q *Queries) LockAttendanceClass(ctx context.Context, arg LockAttendanceClassParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockAttendanceClass, arg.ClassID, arg.SchoolID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lockAttendanceSession = `-- name: LockAttendanceSession :one
@@ -326,26 +497,51 @@ func (q *Queries) StaffIDByUserID(ctx context.Context, userID int64) (int64, err
 	return id, err
 }
 
-const upsertStudentAttendance = `-- name: UpsertStudentAttendance :exec
-INSERT INTO student_attendances (session_id, student_id, status, keterangan)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (session_id, student_id)
-DO UPDATE SET status = EXCLUDED.status, keterangan = EXCLUDED.keterangan
+const staffIDForAttendanceActor = `-- name: StaffIDForAttendanceActor :one
+SELECT st.id
+FROM staff st
+JOIN users u ON u.id = st.user_id
+WHERE u.id = $1 AND u.school_id = $2 AND st.is_active
 `
 
-type UpsertStudentAttendanceParams struct {
-	SessionID  int64   `json:"session_id"`
-	StudentID  int64   `json:"student_id"`
-	Status     string  `json:"status"`
-	Keterangan *string `json:"keterangan"`
+type StaffIDForAttendanceActorParams struct {
+	UserID   int64 `json:"user_id"`
+	SchoolID int64 `json:"school_id"`
 }
 
-func (q *Queries) UpsertStudentAttendance(ctx context.Context, arg UpsertStudentAttendanceParams) error {
-	_, err := q.db.Exec(ctx, upsertStudentAttendance,
-		arg.SessionID,
-		arg.StudentID,
+func (q *Queries) StaffIDForAttendanceActor(ctx context.Context, arg StaffIDForAttendanceActorParams) (int64, error) {
+	row := q.db.QueryRow(ctx, staffIDForAttendanceActor, arg.UserID, arg.SchoolID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const updateStudentAttendanceAtRevision = `-- name: UpdateStudentAttendanceAtRevision :execrows
+UPDATE student_attendances
+SET status = $1, keterangan = $2, revision = revision + 1
+WHERE session_id = $3
+  AND student_id = $4
+  AND revision = $5
+`
+
+type UpdateStudentAttendanceAtRevisionParams struct {
+	Status           string  `json:"status"`
+	Keterangan       *string `json:"keterangan"`
+	SessionID        int64   `json:"session_id"`
+	StudentID        int64   `json:"student_id"`
+	ExpectedRevision int64   `json:"expected_revision"`
+}
+
+func (q *Queries) UpdateStudentAttendanceAtRevision(ctx context.Context, arg UpdateStudentAttendanceAtRevisionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateStudentAttendanceAtRevision,
 		arg.Status,
 		arg.Keterangan,
+		arg.SessionID,
+		arg.StudentID,
+		arg.ExpectedRevision,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

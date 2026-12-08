@@ -4,6 +4,9 @@ VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev
 
 DATABASE_URL ?= postgres://app:app@localhost:5432/app?sslmode=disable
 
+# Keep Git metadata and archived checkouts out of formatting.
+find_go_sources = find . -name .git -prune -o -type f -name '*.go' -exec
+
 .PHONY: help run dev build test test-integration fmt fmt-check vet lint tidy check tools db-up db-down migrate-up migrate-down migrate-create sqlc token
 
 help: ## List available targets
@@ -34,10 +37,11 @@ test-integration: ## Run integration tests against DATABASE_URL
 	TEST_DATABASE_URL="$(DATABASE_URL)" go test -count=1 ./...
 
 fmt: ## Format the code
-	gofmt -w .
+	$(find_go_sources) gofmt -w {} +
 
 fmt-check: ## Fail when the code is not gofmt-ed
-	@test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
+	@files="$$($(find_go_sources) gofmt -l {} +)" || exit 1; \
+	test -z "$$files" || { printf '%s\n' "$$files"; exit 1; }
 
 vet: ## Run go vet
 	go vet ./...
@@ -74,5 +78,5 @@ migrate-create: ## Create a migration: make migrate-create name=add_x
 sqlc: ## Regenerate the typed data layer
 	sqlc generate
 
-token: ## Mint a dev token: make token SUB=dev ROLE=admin
-	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; go run ./cmd/token -sub "$(or $(SUB),1)" -roles "$(or $(ROLE),admin)" -school "$(or $(SCHOOL),1)"
+token: ## Mint a dev token: make token LOGIN=guru1
+	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; go run ./cmd/token -username "$(or $(LOGIN),guru1)"

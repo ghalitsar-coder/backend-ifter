@@ -1,3 +1,33 @@
+-- name: SchoolQRTimeZone :one
+SELECT time_zone FROM schools WHERE id = sqlc.arg(school_id);
+
+-- name: LockRecapSchool :one
+SELECT id FROM schools WHERE id = sqlc.arg(school_id) FOR NO KEY UPDATE;
+
+-- name: LockQRScanTarget :one
+SELECT qr.status
+FROM qr_sessions qr
+JOIN staff st ON st.id = sqlc.arg(staff_id) AND st.is_active
+JOIN users u ON u.id = st.user_id AND u.school_id = qr.school_id AND u.is_active
+WHERE qr.id = sqlc.arg(session_id)
+  AND qr.school_id = sqlc.arg(school_id)
+  AND qr.tanggal = sqlc.arg(tanggal)
+  AND qr.tipe_sesi = sqlc.arg(tipe_sesi)
+FOR SHARE OF qr, st, u;
+
+-- name: StaffQRPeriodLocked :one
+SELECT EXISTS (
+    SELECT 1
+    FROM staff_attendance_recaps r
+    JOIN staff st ON st.id = r.staff_id
+    JOIN users u ON u.id = st.user_id
+    WHERE r.staff_id = sqlc.arg(staff_id)
+      AND u.school_id = sqlc.arg(school_id)
+      AND r.bulan = EXTRACT(MONTH FROM sqlc.arg(tanggal)::date)
+      AND r.tahun = EXTRACT(YEAR FROM sqlc.arg(tanggal)::date)
+      AND r.status_kunci = 'dikunci'
+)::boolean;
+
 -- name: CreateQRSession :one
 INSERT INTO qr_sessions (
     school_id, created_by, token_qr, tanggal, tipe_sesi,

@@ -182,24 +182,13 @@ func (r *PostgresRepository) DeleteViolationType(ctx context.Context, schoolID, 
 	return nil
 }
 
-func (r *PostgresRepository) getViolationDetail(ctx context.Context, schoolID, id int64, fallback db.StudentViolation) (StudentViolation, error) {
-	it, err := r.queries.GetStudentViolationByID(ctx, db.GetStudentViolationByIDParams{
+func getViolationDetail(ctx context.Context, q *db.Queries, schoolID, id int64) (StudentViolation, error) {
+	it, err := q.GetStudentViolationByID(ctx, db.GetStudentViolationByIDParams{
 		ID:       id,
 		SchoolID: schoolID,
 	})
 	if err != nil {
-		return StudentViolation{
-			ID:              fallback.ID,
-			SchoolID:        fallback.SchoolID,
-			InspectionID:    fallback.InspectionID,
-			StudentID:       fallback.StudentID,
-			ViolationTypeID: fallback.ViolationTypeID,
-			Poin:            fallback.Poin,
-			Keterangan:      fallback.Keterangan,
-			TindakLanjut:    fallback.TindakLanjut,
-			Tanggal:         Date(fallback.Tanggal),
-			CreatedAt:       fallback.CreatedAt,
-		}, nil
+		return StudentViolation{}, err
 	}
 	return StudentViolation{
 		ID:                it.ID,
@@ -222,7 +211,7 @@ func (r *PostgresRepository) getViolationDetail(ctx context.Context, schoolID, i
 }
 
 func (r *PostgresRepository) RecordViolation(ctx context.Context, schoolID int64, in RecordViolationInput, poin int32, tanggal time.Time) (StudentViolation, error) {
-	row, err := r.queries.RecordStudentViolation(ctx, db.RecordStudentViolationParams{
+	params := db.RecordStudentViolationParams{
 		SchoolID:        schoolID,
 		InspectionID:    in.InspectionID,
 		StudentID:       in.StudentID,
@@ -231,11 +220,42 @@ func (r *PostgresRepository) RecordViolation(ctx context.Context, schoolID int64
 		Keterangan:      in.Keterangan,
 		TindakLanjut:    in.TindakLanjut,
 		Tanggal:         tanggal,
+	}
+	var result StudentViolation
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		qtx := r.queries.WithTx(tx)
+		var classID *int64
+		if in.InspectionID != nil {
+			inspection, err := qtx.LockDisciplineInspection(ctx, db.LockDisciplineInspectionParams{ID: *in.InspectionID, SchoolID: schoolID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrInvalidInspection
+			}
+			if err != nil {
+				return err
+			}
+			if !inspection.Tanggal.Equal(tanggal) {
+				return ErrInvalidInspection
+			}
+			classID = &inspection.ClassID
+		}
+		enrolledClass, err := lockDisciplineStudentClass(ctx, qtx, schoolID, in.StudentID, classID, tanggal)
+		if err != nil {
+			return err
+		}
+		if in.InspectionID == nil {
+			params.IncidentClassID = &enrolledClass
+		}
+		row, err := qtx.RecordStudentViolation(ctx, params)
+		if err != nil {
+			return err
+		}
+		result, err = getViolationDetail(ctx, qtx, schoolID, row.ID)
+		return err
 	})
 	if err != nil {
 		return StudentViolation{}, mapPGError(err)
 	}
-	return r.getViolationDetail(ctx, schoolID, row.ID, row)
+	return result, nil
 }
 
 func (r *PostgresRepository) ListViolations(ctx context.Context, schoolID int64, filter ListViolationsFilter) ([]StudentViolation, error) {
@@ -273,31 +293,65 @@ func (r *PostgresRepository) ListViolations(ctx context.Context, schoolID int64,
 }
 
 func (r *PostgresRepository) UpdateViolation(ctx context.Context, schoolID, id int64, in UpdateViolationInput, poin int32, tanggal time.Time) (StudentViolation, error) {
-	row, err := r.queries.UpdateStudentViolation(ctx, db.UpdateStudentViolationParams{
-		ViolationTypeID: in.ViolationTypeID,
-		Poin:            poin,
-		Keterangan:      in.Keterangan,
-		TindakLanjut:    in.TindakLanjut,
-		Tanggal:         tanggal,
-		ID:              id,
-		SchoolID:        schoolID,
+	var result StudentViolation
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		qtx := r.queries.WithTx(tx)
+		existing, err := qtx.GetStudentViolationByID(ctx, db.GetStudentViolationByIDParams{ID: id, SchoolID: schoolID})
+		if err != nil {
+			return err
+		}
+		if existing.InspectionID != nil {
+			inspection, err := qtx.LockDisciplineInspection(ctx, db.LockDisciplineInspectionParams{ID: *existing.InspectionID, SchoolID: schoolID})
+			if err != nil {
+				return err
+			}
+			if !inspection.Tanggal.Equal(tanggal) {
+				return ErrInvalidInspection
+			}
+		}
+		if in.Poin == nil && existing.ViolationTypeID == in.ViolationTypeID {
+			poin = existing.Poin
+		}
+		row, err := qtx.UpdateStudentViolation(ctx, db.UpdateStudentViolationParams{
+			ViolationTypeID: in.ViolationTypeID,
+			Poin:            poin,
+			Keterangan:      in.Keterangan,
+			TindakLanjut:    in.TindakLanjut,
+			Tanggal:         tanggal,
+			ID:              id,
+			SchoolID:        schoolID,
+		})
+		if err != nil {
+			return err
+		}
+		result, err = getViolationDetail(ctx, qtx, schoolID, row.ID)
+		return err
 	})
 	if err != nil {
 		return StudentViolation{}, mapPGError(err)
 	}
-	return r.getViolationDetail(ctx, schoolID, row.ID, row)
+	return result, nil
 }
 
 func (r *PostgresRepository) UpdateFollowup(ctx context.Context, schoolID, id int64, followup string) (StudentViolation, error) {
-	row, err := r.queries.UpdateStudentViolationFollowup(ctx, db.UpdateStudentViolationFollowupParams{
-		TindakLanjut: &followup,
-		ID:           id,
-		SchoolID:     schoolID,
+	var result StudentViolation
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		qtx := r.queries.WithTx(tx)
+		row, err := qtx.UpdateStudentViolationFollowup(ctx, db.UpdateStudentViolationFollowupParams{
+			TindakLanjut: &followup,
+			ID:           id,
+			SchoolID:     schoolID,
+		})
+		if err != nil {
+			return err
+		}
+		result, err = getViolationDetail(ctx, qtx, schoolID, row.ID)
+		return err
 	})
 	if err != nil {
 		return StudentViolation{}, mapPGError(err)
 	}
-	return r.getViolationDetail(ctx, schoolID, row.ID, row)
+	return result, nil
 }
 
 func (r *PostgresRepository) DeleteViolation(ctx context.Context, schoolID, id int64) error {
@@ -381,86 +435,179 @@ func (r *PostgresRepository) ListWatchlist(ctx context.Context, schoolID, minPoi
 }
 
 func (r *PostgresRepository) CreateInspectionWithViolations(ctx context.Context, schoolID, inspectorID int64, in CreateInspectionInput, tanggal time.Time, defaultPoints map[int64]int32) (DisciplineInspection, error) {
-	var inspection DisciplineInspection
-
+	var result DisciplineInspection
 	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
 		qtx := r.queries.WithTx(tx)
+		allowed, err := qtx.DisciplineInspectorInSchool(ctx, db.DisciplineInspectorInSchoolParams{StaffID: inspectorID, SchoolID: schoolID})
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return ErrNotStaff
+		}
+		if _, err := qtx.LockDisciplineClassInSchool(ctx, db.LockDisciplineClassInSchoolParams{ClassID: in.ClassID, SchoolID: schoolID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrInvalidClass
+			}
+			return err
+		}
 
-		ins, err := qtx.CreateDisciplineInspection(ctx, db.CreateDisciplineInspectionParams{
-			SchoolID:        schoolID,
-			ClassID:         in.ClassID,
-			InspectorID:     inspectorID,
-			Tanggal:         tanggal,
-			JumlahDiperiksa: in.JumlahDiperiksa,
-			Catatan:         in.Catatan,
+		inspection, err := qtx.CreateDisciplineInspection(ctx, db.CreateDisciplineInspectionParams{
+			SchoolID: schoolID, ClassID: in.ClassID, InspectorID: inspectorID,
+			Tanggal: tanggal, JumlahDiperiksa: in.JumlahDiperiksa, Catatan: in.Catatan,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			id, err := qtx.FindDisciplineInspectionByClassDate(ctx, db.FindDisciplineInspectionByClassDateParams{ClassID: in.ClassID, Tanggal: tanggal, SchoolID: schoolID})
+			if err != nil {
+				return err
+			}
+			result, err = loadInspection(ctx, qtx, schoolID, id)
+			if err != nil {
+				return err
+			}
+			if !matchesInspectionRetry(result, in) {
+				return ErrConflict
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := reconcileInspection(ctx, qtx, inspection, tanggal, nil, in.Violations, defaultPoints); err != nil {
+			return err
+		}
+		result, err = loadInspection(ctx, qtx, schoolID, inspection.ID)
+		return err
+	})
+	if err != nil {
+		return DisciplineInspection{}, mapPGError(err)
+	}
+	return result, nil
+}
+
+type inspectionViolationKey struct {
+	studentID       int64
+	violationTypeID int64
+}
+
+func matchesInspectionRetry(existing DisciplineInspection, in CreateInspectionInput) bool {
+	if existing.JumlahDiperiksa != in.JumlahDiperiksa || !equalOptionalNote(existing.Catatan, in.Catatan) {
+		return false
+	}
+	saved := make(map[inspectionViolationKey]StudentViolation, len(existing.Violations))
+	for _, v := range existing.Violations {
+		saved[inspectionViolationKey{v.StudentID, v.ViolationTypeID}] = v
+	}
+	requested := make(map[inspectionViolationKey]struct{}, len(in.Violations))
+	for _, item := range in.Violations {
+		key := inspectionViolationKey{item.StudentID, item.ViolationTypeID}
+		v, ok := saved[key]
+		if !ok || (item.Poin != nil && *item.Poin != v.Poin) ||
+			(item.Keterangan != nil && !equalOptionalNote(item.Keterangan, v.Keterangan)) {
+			return false
+		}
+		requested[key] = struct{}{}
+	}
+	return len(saved) == len(requested)
+}
+
+func equalOptionalNote(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func lockDisciplineStudentClass(ctx context.Context, q *db.Queries, schoolID, studentID int64, classID *int64, tanggal time.Time) (int64, error) {
+	id, err := q.LockDisciplineStudentInSchool(ctx, db.LockDisciplineStudentInSchoolParams{
+		StudentID: studentID, SchoolID: schoolID, ClassID: classID, Tanggal: tanggal,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrInvalidStudent
+	}
+	return id, err
+}
+
+func reconcileInspection(ctx context.Context, q *db.Queries, inspection db.DisciplineInspection, tanggal time.Time, existing []StudentViolation, items []CreateInspectionViolationItem, defaultPoints map[int64]int32) error {
+	known := make(map[inspectionViolationKey]struct{}, len(existing))
+	for _, violation := range existing {
+		known[inspectionViolationKey{violation.StudentID, violation.ViolationTypeID}] = struct{}{}
+	}
+	wanted := make(map[inspectionViolationKey]struct{}, len(items))
+	additions := make([]CreateInspectionViolationItem, 0, len(items))
+	for _, item := range items {
+		key := inspectionViolationKey{item.StudentID, item.ViolationTypeID}
+		if _, duplicate := wanted[key]; duplicate {
+			continue
+		}
+		wanted[key] = struct{}{}
+		if _, exists := known[key]; exists {
+			continue
+		}
+		if _, err := lockDisciplineStudentClass(ctx, q, inspection.SchoolID, item.StudentID, &inspection.ClassID, tanggal); err != nil {
+			return err
+		}
+		additions = append(additions, item)
+	}
+
+	keptIDs := make([]int64, 0, len(existing))
+	for _, violation := range existing {
+		key := inspectionViolationKey{violation.StudentID, violation.ViolationTypeID}
+		if _, keep := wanted[key]; items == nil || keep {
+			keptIDs = append(keptIDs, violation.ID)
+			continue
+		}
+		removed, err := q.RemoveUnfollowedInspectionViolation(ctx, db.RemoveUnfollowedInspectionViolationParams{
+			ID: violation.ID, SchoolID: inspection.SchoolID, InspectionID: &inspection.ID,
 		})
 		if err != nil {
 			return err
 		}
+		if removed == 0 {
+			return ErrInspectionFollowup
+		}
+	}
+	if len(keptIDs) > 0 && !inspection.Tanggal.Equal(tanggal) {
+		if err := q.MoveInspectionViolationDates(ctx, db.MoveInspectionViolationDatesParams{Tanggal: tanggal, SchoolID: inspection.SchoolID, Ids: keptIDs}); err != nil {
+			return err
+		}
+	}
 
-		// Replace any prior violations on this inspection date/class when updating via conflict.
-		if err := qtx.DeleteStudentViolationsByInspection(ctx, db.DeleteStudentViolationsByInspectionParams{
-			InspectionID: &ins.ID,
-			SchoolID:     schoolID,
+	for _, item := range additions {
+		poin := defaultPoints[item.ViolationTypeID]
+		if item.Poin != nil {
+			poin = *item.Poin
+		}
+		if _, err := q.RecordStudentViolation(ctx, db.RecordStudentViolationParams{
+			SchoolID: inspection.SchoolID, InspectionID: &inspection.ID,
+			StudentID: item.StudentID, ViolationTypeID: item.ViolationTypeID,
+			Poin: poin, Keterangan: item.Keterangan, Tanggal: tanggal,
 		}); err != nil {
 			return err
 		}
+	}
+	return nil
+}
 
-		for _, item := range in.Violations {
-			poin := defaultPoints[item.ViolationTypeID]
-			if item.Poin != nil {
-				poin = *item.Poin
-			}
-			_, err := qtx.RecordStudentViolation(ctx, db.RecordStudentViolationParams{
-				SchoolID:        schoolID,
-				InspectionID:    &ins.ID,
-				StudentID:       item.StudentID,
-				ViolationTypeID: item.ViolationTypeID,
-				Poin:            poin,
-				Keterangan:      item.Keterangan,
-				TindakLanjut:    nil,
-				Tanggal:         tanggal,
-			})
-			if err != nil {
-				return err
-			}
-		}
-
-		inspection = DisciplineInspection{
-			ID:              ins.ID,
-			SchoolID:        ins.SchoolID,
-			ClassID:         ins.ClassID,
-			InspectorID:     ins.InspectorID,
-			Tanggal:         Date(ins.Tanggal),
-			JumlahDiperiksa: ins.JumlahDiperiksa,
-			Catatan:         ins.Catatan,
-			CreatedAt:       ins.CreatedAt,
-			Violations:      []StudentViolation{},
-		}
-		return nil
-	})
-
+func loadInspection(ctx context.Context, q *db.Queries, schoolID, id int64) (DisciplineInspection, error) {
+	detail, err := q.GetDisciplineInspection(ctx, db.GetDisciplineInspectionParams{ID: id, SchoolID: schoolID})
 	if err != nil {
-		return DisciplineInspection{}, mapPGError(err)
+		return DisciplineInspection{}, err
 	}
-
-	detail, err := r.queries.GetDisciplineInspection(ctx, db.GetDisciplineInspectionParams{
-		ID:       inspection.ID,
-		SchoolID: schoolID,
-	})
-	if err == nil {
-		inspection.NamaKelas = detail.NamaKelas
-		inspection.InspectorName = detail.InspectorName
+	list := []DisciplineInspection{{
+		ID: detail.ID, SchoolID: detail.SchoolID, ClassID: detail.ClassID, InspectorID: detail.InspectorID,
+		Tanggal: Date(detail.Tanggal), JumlahDiperiksa: detail.JumlahDiperiksa, Catatan: detail.Catatan,
+		CreatedAt: detail.CreatedAt, NamaKelas: detail.NamaKelas, InspectorName: detail.InspectorName,
+	}}
+	if err := attachInspectionViolations(ctx, q, schoolID, list); err != nil {
+		return DisciplineInspection{}, err
 	}
-	list := []DisciplineInspection{inspection}
-	r.attachInspectionViolations(ctx, schoolID, list)
-
 	return list[0], nil
 }
 
-func (r *PostgresRepository) attachInspectionViolations(ctx context.Context, schoolID int64, inspections []DisciplineInspection) {
+func attachInspectionViolations(ctx context.Context, q *db.Queries, schoolID int64, inspections []DisciplineInspection) error {
 	if len(inspections) == 0 {
-		return
+		return nil
 	}
 	ids := make([]int64, 0, len(inspections))
 	idxMap := make(map[int64]int, len(inspections))
@@ -469,12 +616,12 @@ func (r *PostgresRepository) attachInspectionViolations(ctx context.Context, sch
 		ids = append(ids, inspections[i].ID)
 		idxMap[inspections[i].ID] = i
 	}
-	rows, err := r.queries.ListViolationsByInspectionIDs(ctx, db.ListViolationsByInspectionIDsParams{
+	rows, err := q.ListViolationsByInspectionIDs(ctx, db.ListViolationsByInspectionIDsParams{
 		SchoolID:      schoolID,
 		InspectionIds: ids,
 	})
 	if err != nil {
-		return
+		return err
 	}
 	for _, row := range rows {
 		if row.InspectionID == nil {
@@ -497,12 +644,13 @@ func (r *PostgresRepository) attachInspectionViolations(ctx context.Context, sch
 			CreatedAt:         row.CreatedAt,
 			NIS:               row.Nis,
 			StudentName:       row.StudentName,
-			NamaKelas:         row.NamaKelas,
+			NamaKelas:         &row.NamaKelas,
 			ViolationCode:     row.ViolationCode,
 			ViolationName:     row.ViolationName,
 			ViolationCategory: row.ViolationCategory,
 		})
 	}
+	return nil
 }
 
 func (r *PostgresRepository) ListInspections(ctx context.Context, schoolID int64, filter ListInspectionsFilter) ([]DisciplineInspection, error) {
@@ -537,75 +685,49 @@ func (r *PostgresRepository) ListInspections(ctx context.Context, schoolID int64
 			Violations:      []StudentViolation{},
 		})
 	}
-	r.attachInspectionViolations(ctx, schoolID, res)
+	if err := attachInspectionViolations(ctx, r.queries, schoolID, res); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
 func (r *PostgresRepository) UpdateInspection(ctx context.Context, schoolID, id int64, in UpdateInspectionInput, tanggal time.Time, defaultPoints map[int64]int32) (DisciplineInspection, error) {
-	var ins DisciplineInspection
+	var result DisciplineInspection
 	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
 		qtx := r.queries.WithTx(tx)
-		row, err := qtx.UpdateDisciplineInspection(ctx, db.UpdateDisciplineInspectionParams{
-			Tanggal:         tanggal,
-			JumlahDiperiksa: in.JumlahDiperiksa,
-			Catatan:         in.Catatan,
-			ID:              id,
-			SchoolID:        schoolID,
-		})
+		current, err := qtx.LockDisciplineInspection(ctx, db.LockDisciplineInspectionParams{ID: id, SchoolID: schoolID})
 		if err != nil {
 			return err
 		}
-
-		if in.Violations != nil {
-			if err := qtx.DeleteStudentViolationsByInspection(ctx, db.DeleteStudentViolationsByInspectionParams{
-				InspectionID: &row.ID,
-				SchoolID:     schoolID,
-			}); err != nil {
-				return err
+		existing, err := loadInspection(ctx, qtx, schoolID, id)
+		if err != nil {
+			return err
+		}
+		if in.Violations == nil {
+			students := make(map[int64]struct{})
+			for _, violation := range existing.Violations {
+				students[violation.StudentID] = struct{}{}
 			}
-			for _, item := range in.Violations {
-				poin := defaultPoints[item.ViolationTypeID]
-				if item.Poin != nil {
-					poin = *item.Poin
-				}
-				if _, err := qtx.RecordStudentViolation(ctx, db.RecordStudentViolationParams{
-					SchoolID:        schoolID,
-					InspectionID:    &row.ID,
-					StudentID:       item.StudentID,
-					ViolationTypeID: item.ViolationTypeID,
-					Poin:            poin,
-					Keterangan:      item.Keterangan,
-					TindakLanjut:    nil,
-					Tanggal:         tanggal,
-				}); err != nil {
-					return err
-				}
+			if int64(in.JumlahDiperiksa) < int64(len(students)) {
+				return ErrInvalidCheckedCount
 			}
 		}
-
-		ins = DisciplineInspection{
-			ID:              row.ID,
-			SchoolID:        row.SchoolID,
-			ClassID:         row.ClassID,
-			InspectorID:     row.InspectorID,
-			Tanggal:         Date(row.Tanggal),
-			JumlahDiperiksa: row.JumlahDiperiksa,
-			Catatan:         row.Catatan,
-			CreatedAt:       row.CreatedAt,
-			Violations:      []StudentViolation{},
+		if err := reconcileInspection(ctx, qtx, current, tanggal, existing.Violations, in.Violations, defaultPoints); err != nil {
+			return err
 		}
-		return nil
+		if _, err = qtx.UpdateDisciplineInspection(ctx, db.UpdateDisciplineInspectionParams{
+			Tanggal: tanggal, JumlahDiperiksa: in.JumlahDiperiksa, Catatan: in.Catatan,
+			ID: id, SchoolID: schoolID,
+		}); err != nil {
+			return err
+		}
+		result, err = loadInspection(ctx, qtx, schoolID, id)
+		return err
 	})
 	if err != nil {
 		return DisciplineInspection{}, mapPGError(err)
 	}
-	if detail, err := r.queries.GetDisciplineInspection(ctx, db.GetDisciplineInspectionParams{ID: ins.ID, SchoolID: schoolID}); err == nil {
-		ins.NamaKelas = detail.NamaKelas
-		ins.InspectorName = detail.InspectorName
-	}
-	list := []DisciplineInspection{ins}
-	r.attachInspectionViolations(ctx, schoolID, list)
-	return list[0], nil
+	return result, nil
 }
 
 func (r *PostgresRepository) DeleteInspection(ctx context.Context, schoolID, id int64) error {
@@ -694,20 +816,22 @@ func (r *PostgresRepository) ListCounselingRecords(ctx context.Context, schoolID
 }
 
 func (r *PostgresRepository) CreateCounselingRecord(ctx context.Context, schoolID int64, counselorID *int64, in CreateCounselingInput, tanggal time.Time) (CounselingRecord, error) {
-	id, err := r.queries.CreateCounselingRecord(ctx, db.CreateCounselingRecordParams{
-		SchoolID:     schoolID,
-		StudentID:    in.StudentID,
-		CounselorID:  counselorID,
-		Tanggal:      tanggal,
-		Topik:        in.Topik,
-		Catatan:      in.Catatan,
-		TindakLanjut: in.TindakLanjut,
-		Status:       in.Status,
+	var row db.GetCounselingRecordRow
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		qtx := r.queries.WithTx(tx)
+		if _, err := lockDisciplineStudentClass(ctx, qtx, schoolID, in.StudentID, nil, tanggal); err != nil {
+			return err
+		}
+		id, err := qtx.CreateCounselingRecord(ctx, db.CreateCounselingRecordParams{
+			SchoolID: schoolID, StudentID: in.StudentID, CounselorID: counselorID, Tanggal: tanggal,
+			Topik: in.Topik, Catatan: in.Catatan, TindakLanjut: in.TindakLanjut, Status: in.Status,
+		})
+		if err != nil {
+			return err
+		}
+		row, err = qtx.GetCounselingRecord(ctx, db.GetCounselingRecordParams{ID: id, SchoolID: schoolID})
+		return err
 	})
-	if err != nil {
-		return CounselingRecord{}, mapPGError(err)
-	}
-	row, err := r.queries.GetCounselingRecord(ctx, db.GetCounselingRecordParams{ID: id, SchoolID: schoolID})
 	if err != nil {
 		return CounselingRecord{}, mapPGError(err)
 	}
@@ -821,23 +945,23 @@ func (r *PostgresRepository) ListParentSummons(ctx context.Context, schoolID int
 }
 
 func (r *PostgresRepository) CreateParentSummons(ctx context.Context, schoolID int64, createdBy *int64, in CreateParentSummonsInput, tanggalSurat, jadwal time.Time) (ParentSummons, error) {
-	id, err := r.queries.CreateParentSummons(ctx, db.CreateParentSummonsParams{
-		SchoolID:        schoolID,
-		StudentID:       in.StudentID,
-		CreatedBy:       createdBy,
-		NomorSurat:      in.NomorSurat,
-		TanggalSurat:    tanggalSurat,
-		JadwalPertemuan: jadwal,
-		Ruangan:         in.Ruangan,
-		Alasan:          in.Alasan,
-		NamaOrtu:        in.NamaOrtu,
-		NoHpOrtu:        in.NoHpOrtu,
-		Status:          in.Status,
+	var row db.GetParentSummonsRow
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		qtx := r.queries.WithTx(tx)
+		if _, err := lockDisciplineStudentClass(ctx, qtx, schoolID, in.StudentID, nil, tanggalSurat); err != nil {
+			return err
+		}
+		id, err := qtx.CreateParentSummons(ctx, db.CreateParentSummonsParams{
+			SchoolID: schoolID, StudentID: in.StudentID, CreatedBy: createdBy, NomorSurat: in.NomorSurat,
+			TanggalSurat: tanggalSurat, JadwalPertemuan: jadwal, Ruangan: in.Ruangan,
+			Alasan: in.Alasan, NamaOrtu: in.NamaOrtu, NoHpOrtu: in.NoHpOrtu, Status: in.Status,
+		})
+		if err != nil {
+			return err
+		}
+		row, err = qtx.GetParentSummons(ctx, db.GetParentSummonsParams{ID: id, SchoolID: schoolID})
+		return err
 	})
-	if err != nil {
-		return ParentSummons{}, mapPGError(err)
-	}
-	row, err := r.queries.GetParentSummons(ctx, db.GetParentSummonsParams{ID: id, SchoolID: schoolID})
 	if err != nil {
 		return ParentSummons{}, mapPGError(err)
 	}

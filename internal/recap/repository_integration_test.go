@@ -2,11 +2,17 @@ package recap
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"math"
+	"math/rand/v2"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ghalitsar-coder/backend-ifter/internal/attendance"
 )
 
 func TestPostgresStudentRecapIntegration(t *testing.T) {
@@ -14,89 +20,126 @@ func TestPostgresStudentRecapIntegration(t *testing.T) {
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
-
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
-		t.Fatalf("connect database: %v", err)
+		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
 
-	const month, year = 11, 2097
-	date := time.Date(year, month, 10, 0, 0, 0, 0, time.UTC)
-	var sessionID int64
-	err = pool.QueryRow(ctx, `
-		INSERT INTO attendance_sessions (class_id, recorded_by, tanggal)
-		VALUES (1, 1, $1)
-		RETURNING id`, date).Scan(&sessionID)
-	if err != nil {
-		t.Fatalf("create isolated attendance session: %v", err)
+	insert := func(query string, args ...any) int64 {
+		t.Helper()
+		var id int64
+		if err := pool.QueryRow(ctx, query, args...).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
+	npsn := fmt.Sprintf("%08d", 10000000+rand.IntN(90000000))
+	schoolID := insert("INSERT INTO schools (npsn, nama, jenjang) VALUES ($1, 'Recap fixture', 'SD') RETURNING id", npsn)
+	yearID := insert("INSERT INTO academic_years (school_id, nama, semester, tgl_mulai, tgl_selesai) VALUES ($1, '1997/1998', 'ganjil', '1997-07-01', '1997-12-31') RETURNING id", schoolID)
+	teacherUser := insert("INSERT INTO users (school_id, username, password_hash) VALUES ($1, $2, 'test') RETURNING id", schoolID, "recap-class-"+npsn)
+	subjectUser := insert("INSERT INTO users (school_id, username, password_hash) VALUES ($1, $2, 'test') RETURNING id", schoolID, "recap-subject-"+npsn)
+	otherUser := insert("INSERT INTO users (school_id, username, password_hash) VALUES ($1, $2, 'test') RETURNING id", schoolID, "recap-other-"+npsn)
+	teacher := insert("INSERT INTO staff (user_id, nama) VALUES ($1, 'Teacher') RETURNING id", teacherUser)
+	subjectTeacher := insert("INSERT INTO staff (user_id, nama) VALUES ($1, 'Subject teacher') RETURNING id", subjectUser)
+	insert("INSERT INTO staff (user_id, nama) VALUES ($1, 'Unassigned teacher') RETURNING id", otherUser)
+	classID := insert("INSERT INTO classes (academic_year_id, nama_kelas, tingkat, wali_kelas_id) VALUES ($1, '1A', 1, $2) RETURNING id", yearID, teacher)
+	studentID := insert("INSERT INTO students (nama, jenis_kelamin) VALUES ('Recap fixture student', 'P') RETURNING id")
+	insert("INSERT INTO class_enrollments (class_id, student_id, tgl_masuk) VALUES ($1, $2, '1997-07-01') RETURNING id", classID, studentID)
+	subjectID := insert("INSERT INTO subjects (kode, nama) VALUES ($1, 'Recap subject') RETURNING id", "R"+npsn)
+	assignmentID := insert("INSERT INTO class_subjects (class_id, subject_id, teacher_id) VALUES ($1, $2, $3) RETURNING id", classID, subjectID, subjectTeacher)
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `
-			DELETE FROM student_attendance_recaps WHERE class_id = 1 AND bulan = $1 AND tahun = $2`, month, year)
-		_, _ = pool.Exec(context.Background(), `DELETE FROM attendance_sessions WHERE id = $1`, sessionID)
-	})
-
-	_, err = pool.Exec(ctx, `
-		INSERT INTO student_attendances (session_id, student_id, status) VALUES
-			($1, 1, 'hadir'), ($1, 2, 'sakit'), ($1, 3, 'alpa')`, sessionID)
-	if err != nil {
-		t.Fatalf("create attendance rows: %v", err)
-	}
-
-	repo := NewPostgresRepository(pool)
-	if err := repo.GenerateStudentRecaps(ctx, 1, month, year); err != nil {
-		t.Fatalf("GenerateStudentRecaps() error = %v", err)
-	}
-	items, err := repo.ListStudentRecaps(ctx, 1, month, year)
-	if err != nil {
-		t.Fatalf("ListStudentRecaps() error = %v", err)
-	}
-	if len(items) != 3 {
-		t.Fatalf("got %d recap rows, want 3: %+v", len(items), items)
-	}
-	if items[0].TotalHadir+items[0].TotalSakit+items[0].TotalIzin+items[0].TotalAlpa != 1 {
-		t.Errorf("first recap totals = %+v, want exactly one recorded status", items[0])
-	}
-	var recapID int64
-	for _, item := range items {
-		if item.StudentID == 1 {
-			recapID = item.ID
-			if item.TotalHadir != 1 || item.AttendanceRate != 100 || item.Status != "draft" {
-				t.Errorf("student 1 recap = %+v, want hadir 1, rate 100, draft", item)
+		for _, statement := range []struct {
+			sql string
+			id  int64
+		}{
+			{"DELETE FROM student_attendance_recaps WHERE class_id = $1", classID},
+			{"DELETE FROM attendance_sessions WHERE class_id = $1", classID},
+			{"DELETE FROM class_enrollments WHERE class_id = $1", classID},
+			{"DELETE FROM class_subjects WHERE class_id = $1", classID},
+			{"DELETE FROM subjects WHERE id = $1", subjectID},
+			{"DELETE FROM students WHERE id = $1", studentID},
+			{"DELETE FROM classes WHERE id = $1", classID},
+			{"DELETE FROM academic_years WHERE id = $1", yearID},
+			{"DELETE FROM staff WHERE user_id = $1", teacherUser},
+			{"DELETE FROM staff WHERE user_id = $1", subjectUser},
+			{"DELETE FROM staff WHERE user_id = $1", otherUser},
+			{"DELETE FROM users WHERE school_id = $1", schoolID},
+			{"DELETE FROM schools WHERE id = $1", schoolID},
+		} {
+			if _, err := pool.Exec(ctx, statement.sql, statement.id); err != nil {
+				t.Error(err)
 			}
 		}
-	}
-	if recapID == 0 {
-		t.Fatal("student 1 recap not found")
-	}
-	if otherSchool, err := repo.ListStudentRecaps(ctx, 999, month, year); err != nil || len(otherSchool) != 0 {
-		t.Fatalf("ListStudentRecaps(other school) = %+v, %v; want empty, nil", otherSchool, err)
-	}
+	})
 
-	verified, err := repo.VerifyStudentRecap(ctx, recapID, 1, 2)
-	if err != nil {
-		t.Fatalf("VerifyStudentRecap() error = %v", err)
-	}
-	if verified.Status != "dikunci" || verified.VerifiedBy == nil || *verified.VerifiedBy != 2 {
-		t.Fatalf("verification = %+v, want locked by TU user 2", verified)
-	}
+	const month, year = 11, 1997
+	dailyID := insert("INSERT INTO attendance_sessions (class_id, recorded_by, tanggal, is_locked) VALUES ($1, $2, '1997-11-10', true) RETURNING id", classID, teacher)
+	pendingDailyID := insert("INSERT INTO attendance_sessions (class_id, recorded_by, tanggal) VALUES ($1, $2, '1997-11-11') RETURNING id", classID, teacher)
+	subjectSessionID := insert("INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal, is_locked) VALUES ($1, $2, $3, '1997-11-10', true) RETURNING id", classID, assignmentID, subjectTeacher)
+	dailyAttendanceID := insert("INSERT INTO student_attendances (session_id, student_id, status) VALUES ($1, $2, 'hadir') RETURNING id", dailyID, studentID)
+	insert("INSERT INTO student_attendances (session_id, student_id, status) VALUES ($1, $2, 'hadir') RETURNING id", subjectSessionID, studentID)
 
-	if _, err := pool.Exec(ctx, `UPDATE student_attendances SET status = 'alpa' WHERE session_id = $1 AND student_id = 1`, sessionID); err != nil {
-		t.Fatalf("change source attendance: %v", err)
+	repo := NewPostgresRepository(pool)
+	svc := NewService(repo)
+	items, err := svc.GenerateStudentRecaps(ctx, schoolID, month, year)
+	if err != nil || len(items) != 1 || items[0].TotalHadir != 1 || items[0].TotalScheduled != 2 || items[0].TotalMissing != 1 || items[0].AttendanceRate != 50 {
+		t.Fatalf("daily roster and subject totals = %+v, %v; want 1 present, 1 missing and 50%%", items, err)
 	}
-	if err := repo.GenerateStudentRecaps(ctx, 1, month, year); err != nil {
-		t.Fatalf("regenerate recaps: %v", err)
+	row := items[0]
+	daily, err := svc.ListStudentDailyAttendances(ctx, studentID, schoolID, month, year, StudentReadScope{TeacherUserID: &teacherUser})
+	if err != nil || len(daily) != 2 || daily[1].Status != "belum_tercatat" {
+		t.Fatalf("homeroom sees daily roster with missing day: %+v, %v", daily, err)
 	}
-	items, err = repo.ListStudentRecaps(ctx, 1, month, year)
-	if err != nil {
-		t.Fatalf("list recaps after regeneration: %v", err)
+	daily, err = svc.ListStudentDailyAttendances(ctx, studentID, schoolID, month, year, StudentReadScope{TeacherUserID: &subjectUser, ClassSubjectID: &assignmentID})
+	if err != nil || len(daily) != 1 || daily[0].SessionID != subjectSessionID {
+		t.Fatalf("subject teacher sees assigned subject: %+v, %v", daily, err)
 	}
-	for _, item := range items {
-		if item.ID == recapID && (item.TotalHadir != 1 || item.TotalAlpa != 0 || item.Status != "dikunci") {
-			t.Errorf("locked recap changed after generation: %+v", item)
+	daily, err = svc.ListStudentDailyAttendances(ctx, studentID, schoolID, month, year, StudentReadScope{TeacherUserID: &subjectUser})
+	if err != nil || len(daily) != 0 {
+		t.Fatalf("subject teacher must not see homeroom detail: %+v, %v", daily, err)
+	}
+	for _, scope := range []struct {
+		schoolID int64
+		teacher  *int64
+	}{{schoolID, &otherUser}, {1, nil}} {
+		items, err := svc.ListStudentRecaps(ctx, scope.schoolID, month, year, StudentReadScope{TeacherUserID: scope.teacher})
+		if err != nil || len(items) != 0 {
+			t.Fatalf("another school or unassigned teacher received recap: %+v, %v", items, err)
 		}
+	}
+	if _, err := svc.VerifyStudentRecap(ctx, row.ID, schoolID, teacherUser, row.SourceRevision); !errors.Is(err, ErrStale) {
+		t.Fatalf("must not verify while a daily roster remains open, got %v", err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE attendance_sessions SET is_locked = true WHERE id = $1", pendingDailyID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := pool.Exec(ctx, "UPDATE student_attendances SET status = 'izin', revision = revision + 1 WHERE id = $1", dailyAttendanceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.VerifyStudentRecap(ctx, row.ID, schoolID, teacherUser, row.SourceRevision); !errors.Is(err, ErrStale) {
+		t.Fatalf("old student review should be stale, got %v", err)
+	}
+	fresh, err := svc.ListStudentRecaps(ctx, schoolID, month, year, StudentReadScope{})
+	if err != nil || len(fresh) != 1 || fresh[0].SourceRevision == row.SourceRevision {
+		t.Fatalf("expected fresh live revision: %+v, %v", fresh, err)
+	}
+	verified, err := svc.VerifyStudentRecap(ctx, row.ID, schoolID, teacherUser, fresh[0].SourceRevision)
+	if err != nil || verified.Status != "dikunci" {
+		t.Fatalf("verify fresh student recap: %+v, %v", verified, err)
+	}
+	locked, err := repo.ListStudentRecaps(ctx, schoolID, month, year)
+	if err != nil || len(locked) != 1 || locked[0].TotalIzin != 1 || locked[0].TotalMissing != 1 {
+		t.Fatalf("verified recap did not retain reviewed totals: %+v, %v", locked, err)
+	}
+	attendanceService := attendance.NewService(attendance.NewPostgresRepository(pool))
+	if _, err := attendanceService.CreateSession(ctx,
+		attendance.Actor{UserID: teacherUser, SchoolID: schoolID, Teacher: true},
+		attendance.CreateSessionInput{ClassID: classID, Tanggal: "1997-11-12"},
+	); !errors.Is(err, attendance.ErrRecapLocked) {
+		t.Fatalf("verified class-month allowed a new attendance source: %v", err)
 	}
 }
 
@@ -113,7 +156,7 @@ func TestPostgresStaffRecapIntegration(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 
-	const month, year = 11, 2098
+	const month, year = 11, 1998
 	startsOn := time.Date(year, month, 1, 0, 0, 0, 0, time.UTC)
 	endsOn := startsOn.AddDate(0, 1, 0)
 	var holidays []time.Time
@@ -166,6 +209,15 @@ func TestPostgresStaffRecapIntegration(t *testing.T) {
 		}
 		date = date.AddDate(0, 0, 1)
 	}
+	weekend := startsOn
+	for weekend.Weekday() != time.Sunday {
+		weekend = weekend.AddDate(0, 0, 1)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO staff_attendances (staff_id, tanggal, status)
+		VALUES (1, $1, 'hadir'), (1, $2, 'hadir')`, weekend, holidays[0]); err != nil {
+		t.Fatalf("add off-calendar attendance: %v", err)
+	}
 
 	expectedWorkdays := 0
 	for day := startsOn; day.Before(endsOn); day = day.AddDate(0, 0, 1) {
@@ -186,12 +238,14 @@ func TestPostgresStaffRecapIntegration(t *testing.T) {
 		t.Fatalf("got %d staff recaps, want four active demo staff: %+v", len(items), items)
 	}
 	var recapID int64
+	var reviewedRevision string
 	for _, item := range items {
 		switch item.StaffID {
 		case 1:
 			recapID = item.ID
+			reviewedRevision = item.SourceRevision
 			if item.TotalWorkdays != int32(expectedWorkdays) || item.TotalHadir != 1 || item.TotalTerlambat != 1 ||
-				item.TotalIzin != 1 || item.TotalSakit != 1 || item.TotalAlpa != 1 || item.AttendanceRate != 10.53 {
+				item.TotalIzin != 1 || item.TotalSakit != 1 || item.TotalAlpa != 1 || item.TotalMissing != int32(expectedWorkdays-5) || item.AttendanceRate != math.Round(20000.0/float64(expectedWorkdays))/100 {
 				t.Errorf("staff 1 recap = %+v, expected workdays %d and all five statuses", item, expectedWorkdays)
 			}
 		case 2:
@@ -207,7 +261,30 @@ func TestPostgresStaffRecapIntegration(t *testing.T) {
 		t.Fatalf("ListStaffRecaps(other school) = %+v, %v; want empty, nil", otherSchool, err)
 	}
 
-	verified, err := repo.VerifyStaffRecap(ctx, recapID, 1, 2)
+	_, err = pool.Exec(ctx, `
+		UPDATE staff_attendances SET keterangan = 'Reviewed note changed'
+		WHERE staff_id = 1 AND tanggal = (
+			SELECT min(tanggal) FROM staff_attendances WHERE staff_id = 1 AND tanggal >= $1 AND tanggal < $2 AND status = 'izin'
+		)`, startsOn, endsOn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewService(repo).VerifyStaffRecap(ctx, recapID, 1, 2, reviewedRevision); !errors.Is(err, ErrStale) {
+		t.Fatalf("staff note changed without changing totals: got %v, want stale review", err)
+	}
+	if err := repo.GenerateStaffRecaps(ctx, 1, month, year); err != nil {
+		t.Fatal(err)
+	}
+	items, err = repo.ListStaffRecaps(ctx, 1, month, year)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.ID == recapID {
+			reviewedRevision = item.SourceRevision
+		}
+	}
+	verified, err := repo.VerifyStaffRecap(ctx, recapID, 1, 2, reviewedRevision)
 	if err != nil {
 		t.Fatalf("VerifyStaffRecap() error = %v", err)
 	}

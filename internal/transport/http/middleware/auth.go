@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,10 +14,29 @@ import (
 
 const claimsContextKey = "auth_claims"
 
-// TokenParser is the narrow contract the HTTP layer needs from the auth
-// service, which keeps middleware testable without a token store.
+// TokenParser verifies the signature and validity window of a bearer token.
 type TokenParser interface {
 	Parse(raw string) (*auth.Claims, error)
+}
+
+func ValidateSession(sessions *auth.SessionService, log *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := CurrentClaims(c)
+		if !ok {
+			unauthorized(c)
+			return
+		}
+		if err := sessions.Validate(c.Request.Context(), claims); err != nil {
+			if errors.Is(err, auth.ErrInvalidToken) {
+				unauthorized(c)
+				return
+			}
+			log.Error("session_check_failed", "request_id", response.RequestID(c), "error", err)
+			response.Error(c, http.StatusServiceUnavailable, "auth_unavailable", "session service unavailable")
+			return
+		}
+		c.Next()
+	}
 }
 
 func Authenticate(parser TokenParser, log *slog.Logger) gin.HandlerFunc {

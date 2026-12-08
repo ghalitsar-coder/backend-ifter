@@ -216,6 +216,13 @@ func (s *Service) GetStudentSummary(ctx context.Context, actor Actor, studentID 
 	if studentID <= 0 {
 		return StudentSummary{}, ErrInvalidStudent
 	}
+	okStudent, err := s.repo.StudentInSchool(ctx, studentID, actor.SchoolID)
+	if err != nil {
+		return StudentSummary{}, fmt.Errorf("verify student: %w", err)
+	}
+	if !okStudent {
+		return StudentSummary{}, ErrInvalidStudent
+	}
 	return s.repo.GetStudentSummary(ctx, actor.SchoolID, studentID)
 }
 
@@ -270,21 +277,9 @@ func (s *Service) CreateInspection(ctx context.Context, actor Actor, in CreateIn
 		return DisciplineInspection{}, ErrInvalidClass
 	}
 
-	defaultPoints := make(map[int64]int32)
-	for _, v := range in.Violations {
-		if v.StudentID <= 0 {
-			return DisciplineInspection{}, ErrInvalidStudent
-		}
-		if v.ViolationTypeID <= 0 {
-			return DisciplineInspection{}, ErrInvalidViolationType
-		}
-		if _, exists := defaultPoints[v.ViolationTypeID]; !exists {
-			vt, err := s.repo.GetViolationTypeByID(ctx, v.ViolationTypeID, actor.SchoolID)
-			if err != nil {
-				return DisciplineInspection{}, ErrInvalidViolationType
-			}
-			defaultPoints[v.ViolationTypeID] = vt.PoinDefault
-		}
+	defaultPoints, err := s.inspectionDefaultPoints(ctx, actor.SchoolID, in.JumlahDiperiksa, in.Violations)
+	if err != nil {
+		return DisciplineInspection{}, err
 	}
 
 	return s.repo.CreateInspectionWithViolations(ctx, actor.SchoolID, staffID, in, tanggal.Time(), defaultPoints)
@@ -308,28 +303,39 @@ func (s *Service) UpdateInspection(ctx context.Context, actor Actor, id int64, i
 	if err != nil {
 		return DisciplineInspection{}, err
 	}
-	if in.JumlahDiperiksa < 0 {
-		return DisciplineInspection{}, ErrInvalidPoints
+	defaultPoints, err := s.inspectionDefaultPoints(ctx, actor.SchoolID, in.JumlahDiperiksa, in.Violations)
+	if err != nil {
+		return DisciplineInspection{}, err
 	}
+	return s.repo.UpdateInspection(ctx, actor.SchoolID, id, in, tanggal.Time(), defaultPoints)
+}
 
+func (s *Service) inspectionDefaultPoints(ctx context.Context, schoolID int64, checked int32, violations []CreateInspectionViolationItem) (map[int64]int32, error) {
 	defaultPoints := make(map[int64]int32)
-	for _, v := range in.Violations {
+	students := make(map[int64]struct{})
+	for _, v := range violations {
 		if v.StudentID <= 0 {
-			return DisciplineInspection{}, ErrInvalidStudent
+			return nil, ErrInvalidStudent
 		}
 		if v.ViolationTypeID <= 0 {
-			return DisciplineInspection{}, ErrInvalidViolationType
+			return nil, ErrInvalidViolationType
 		}
+		if v.Poin != nil && *v.Poin < 0 {
+			return nil, ErrInvalidPoints
+		}
+		students[v.StudentID] = struct{}{}
 		if _, exists := defaultPoints[v.ViolationTypeID]; !exists {
-			vt, err := s.repo.GetViolationTypeByID(ctx, v.ViolationTypeID, actor.SchoolID)
+			vt, err := s.repo.GetViolationTypeByID(ctx, v.ViolationTypeID, schoolID)
 			if err != nil {
-				return DisciplineInspection{}, ErrInvalidViolationType
+				return nil, ErrInvalidViolationType
 			}
 			defaultPoints[v.ViolationTypeID] = vt.PoinDefault
 		}
 	}
-
-	return s.repo.UpdateInspection(ctx, actor.SchoolID, id, in, tanggal.Time(), defaultPoints)
+	if int64(checked) < int64(len(students)) {
+		return nil, ErrInvalidCheckedCount
+	}
+	return defaultPoints, nil
 }
 
 func (s *Service) DeleteInspection(ctx context.Context, actor Actor, id int64) error {
