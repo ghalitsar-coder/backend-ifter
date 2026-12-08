@@ -15,9 +15,9 @@ INSERT INTO user_roles (user_id, role_id) VALUES
     (2, (SELECT id FROM roles WHERE kode = 'tu'))
 ON CONFLICT (user_id, role_id) DO NOTHING;
 
-INSERT INTO staff (id, user_id, nip, nama, jabatan) OVERRIDING SYSTEM VALUE VALUES
-    (1, 1, '19800101', 'Ibu Sari',  'Guru Kelas 1A'),
-    (2, 2, '19800202', 'Bapak Andi', 'Tata Usaha')
+INSERT INTO staff (id, school_id, user_id, nip, nama, jabatan) OVERRIDING SYSTEM VALUE VALUES
+    (1, 1, 1, '19800101', 'Ibu Sari',  'Guru Kelas 1A'),
+    (2, 1, 2, '19800202', 'Bapak Andi', 'Tata Usaha')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO academic_years (id, school_id, nama, semester, tgl_mulai, tgl_selesai, is_active) OVERRIDING SYSTEM VALUE VALUES
@@ -28,18 +28,18 @@ INSERT INTO classes (id, academic_year_id, wali_kelas_id, nama_kelas, tingkat) O
     (1, 1, 1, '1A', 1)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO subjects (id, kode, nama) OVERRIDING SYSTEM VALUE VALUES
-    (1, 'MTK', 'Matematika')
+INSERT INTO subjects (id, school_id, kode, nama) OVERRIDING SYSTEM VALUE VALUES
+    (1, 1, 'MTK', 'Matematika')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO class_subjects (id, class_id, subject_id, teacher_id) OVERRIDING SYSTEM VALUE VALUES
     (1, 1, 1, 1)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO students (id, nis, nama, jenis_kelamin) OVERRIDING SYSTEM VALUE VALUES
-    (1, '0001', 'Aisyah Putri',  'P'),
-    (2, '0002', 'Budi Santoso',  'L'),
-    (3, '0003', 'Citra Lestari', 'P')
+INSERT INTO students (id, school_id, nis, nama, jenis_kelamin) OVERRIDING SYSTEM VALUE VALUES
+    (1, 1, '0001', 'Aisyah Putri',  'P'),
+    (2, 1, '0002', 'Budi Santoso',  'L'),
+    (3, 1, '0003', 'Citra Lestari', 'P')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO class_enrollments (id, class_id, student_id) OVERRIDING SYSTEM VALUE VALUES

@@ -171,6 +171,35 @@ All responses use one envelope:
 | POST | `/v1/staff/qr-sessions/:id/close` | Bearer + `tu` | Close a QR session immediately |
 | GET | `/v1/admin/ping` | Bearer + `admin` role | RBAC example |
 
+### Master data
+
+All master-data routes live under `/v1/master`. Read access is `guru`/`tu`/`admin`;
+write access is `tu`/`admin`. Every query is scoped to the token's `school_id`.
+Full contract, ERD and frontend types: [`docs/master-data.md`](docs/master-data.md).
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET/POST | `/v1/master/academic-years` | List / create school periods |
+| GET/PUT/DELETE | `/v1/master/academic-years/:id` | Detail / update / delete (blocked while classes exist) |
+| PATCH | `/v1/master/academic-years/:id/activate` | Make this the only active period |
+| GET/POST | `/v1/master/classes` | List (`?academic_year_id=&tingkat=&is_active=`) / create |
+| GET/PUT/DELETE | `/v1/master/classes/:id` | Detail / update / archive (soft delete) |
+| GET/POST | `/v1/master/staff` | List (`?q=&jabatan=&is_active=`) / create |
+| GET/PUT/DELETE | `/v1/master/staff/:id` | Detail / update / archive (blocked while assigned) |
+| POST | `/v1/master/staff/:id/account` | Create a `guru` login and link it to the staff row |
+| GET/POST | `/v1/master/students` | Paginated list (`?q=&class_id=&is_active=&page=&limit=`) / create (optional `class_id` enrolls) |
+| GET/PUT/DELETE | `/v1/master/students/:id` | Detail / update / archive |
+| POST | `/v1/master/students/:id/enroll` | Move the student into a class (previous active enrollment becomes `pindah`) |
+| POST | `/v1/master/students/import` | Bulk import with `dry_run` preview |
+| GET/POST | `/v1/master/subjects` | List / create subjects (`kode` is upper-cased) |
+| GET/PUT/DELETE | `/v1/master/subjects/:id` | Detail / update / archive (blocked while assigned) |
+| GET/POST | `/v1/master/class-subjects` | List / assign a teacher to a class+subject |
+| DELETE | `/v1/master/class-subjects/:id` | Unassign |
+| GET/POST | `/v1/master/holidays` | List (`?academic_year_id=&bulan=&tahun=`) / create |
+| PUT/DELETE | `/v1/master/holidays/:id` | Update / hard delete |
+| GET/POST | `/v1/master/enrollments` | List (`?class_id=&student_id=&status=`) / enroll |
+| PATCH | `/v1/master/enrollments/:id` | Change enrollment status |
+
 Staff recap workdays are weekdays (Monday-Friday) minus dates entered in the
 school holiday calendar. `hadir` and `terlambat` count toward the attendance
 percentage.

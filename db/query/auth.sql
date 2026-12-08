@@ -31,9 +31,10 @@ WITH new_school AS (
     FROM new_school
     RETURNING id, school_id, username
 ), new_staff AS (
-    INSERT INTO staff (user_id, nama, no_hp, jabatan)
-    SELECT new_user.id, sqlc.arg(nama), sqlc.narg(no_hp), 'Administrator'
+    INSERT INTO staff (school_id, user_id, nama, no_hp, jabatan)
+    SELECT new_school.id, new_user.id, sqlc.arg(nama), sqlc.narg(no_hp), 'Administrator'
     FROM new_user
+    JOIN new_school ON TRUE
 ), new_role AS (
     INSERT INTO user_roles (user_id, role_id)
     SELECT new_user.id, r.id

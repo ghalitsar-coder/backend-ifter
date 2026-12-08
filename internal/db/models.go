@@ -19,6 +19,7 @@ type AcademicYear struct {
 	IsActive   bool      `json:"is_active"`
 	CreatedAt  time.Time `json:"created_at"`
 	SchoolID   int64     `json:"school_id"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type AttendanceSession struct {
@@ -39,6 +40,7 @@ type Class struct {
 	Tingkat        int16     `json:"tingkat"`
 	IsActive       bool      `json:"is_active"`
 	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type ClassEnrollment struct {
@@ -150,6 +152,8 @@ type Staff struct {
 	NoHp      *string   `json:"no_hp"`
 	IsActive  bool      `json:"is_active"`
 	CreatedAt time.Time `json:"created_at"`
+	SchoolID  int64     `json:"school_id"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type StaffAttendance struct {
@@ -193,6 +197,8 @@ type Student struct {
 	NoHpOrtu     *string   `json:"no_hp_ortu"`
 	IsActive     bool      `json:"is_active"`
 	CreatedAt    time.Time `json:"created_at"`
+	SchoolID     int64     `json:"school_id"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type StudentAttendance struct {
@@ -239,6 +245,8 @@ type Subject struct {
 	Nama      string    `json:"nama"`
 	IsActive  bool      `json:"is_active"`
 	CreatedAt time.Time `json:"created_at"`
+	SchoolID  int64     `json:"school_id"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type User struct {

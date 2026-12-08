@@ -11,12 +11,14 @@ import (
 	"github.com/ghalitsar-coder/backend-ifter/internal/auth"
 	"github.com/ghalitsar-coder/backend-ifter/internal/config"
 	"github.com/ghalitsar-coder/backend-ifter/internal/discipline"
+	"github.com/ghalitsar-coder/backend-ifter/internal/masterdata"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/logger"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/metrics"
 	"github.com/ghalitsar-coder/backend-ifter/internal/qrattendance"
 	"github.com/ghalitsar-coder/backend-ifter/internal/recap"
 	httptransport "github.com/ghalitsar-coder/backend-ifter/internal/transport/http"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // Version is injected at build time:
@@ -51,6 +53,16 @@ func Run(ctx context.Context) error {
 			return err
 		})
 	disciplineService := discipline.NewService(discipline.NewPostgresRepository(pool))
+	masterDataService := masterdata.NewService(
+		masterdata.NewPostgresRepository(pool),
+		func(password string) (string, error) {
+			hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+			if err != nil {
+				return "", err
+			}
+			return string(hash), nil
+		},
+	)
 	qrAttendanceService := qrattendance.NewService(qrattendance.NewPostgresRepository(pool))
 	tokens := auth.NewTokenService(cfg.Auth)
 	authRepo := auth.NewPostgresRepository(pool)
@@ -69,6 +81,7 @@ func Run(ctx context.Context) error {
 		Discipline:   disciplineService,
 		Recaps:       recapService,
 		QRAttendance: qrAttendanceService,
+		MasterData:   masterDataService,
 		Version:      Version,
 	})
 

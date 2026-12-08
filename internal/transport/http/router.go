@@ -12,6 +12,7 @@ import (
 	"github.com/ghalitsar-coder/backend-ifter/internal/auth"
 	"github.com/ghalitsar-coder/backend-ifter/internal/config"
 	"github.com/ghalitsar-coder/backend-ifter/internal/discipline"
+	"github.com/ghalitsar-coder/backend-ifter/internal/masterdata"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/metrics"
 	"github.com/ghalitsar-coder/backend-ifter/internal/qrattendance"
 	"github.com/ghalitsar-coder/backend-ifter/internal/recap"
@@ -36,6 +37,7 @@ type Deps struct {
 	Discipline   *discipline.Service
 	Recaps       *recap.Service
 	QRAttendance *qrattendance.Service
+	MasterData   *masterdata.Service
 	Version      string
 }
 
@@ -182,6 +184,62 @@ func New(d Deps) *gin.Engine {
 		secured.GET("/staff/qr-sessions/:id/code", tu, qrHandler.CurrentCode)
 		secured.POST("/staff/qr-sessions/:id/close", tu, qrHandler.CloseSession)
 		secured.POST("/staff/attendance/scan", qrHandler.Scan)
+	}
+	if d.MasterData != nil && d.Tokens != nil {
+		secured := v1.Group("/master")
+		secured.Use(middleware.Authenticate(d.Tokens, d.Logger))
+		masterHandler := newMasterHandler(d.MasterData, d.Logger)
+		// Everyone who reads class/student data may read master data; only TU and
+		// admin may change it.
+		read := middleware.RequireRoles("guru", "tu", "admin")
+		write := middleware.RequireRoles("tu", "admin")
+
+		secured.GET("/academic-years", read, masterHandler.ListAcademicYears)
+		secured.GET("/academic-years/:id", read, masterHandler.GetAcademicYear)
+		secured.POST("/academic-years", write, masterHandler.CreateAcademicYear)
+		secured.PUT("/academic-years/:id", write, masterHandler.UpdateAcademicYear)
+		secured.PATCH("/academic-years/:id/activate", write, masterHandler.ActivateAcademicYear)
+		secured.DELETE("/academic-years/:id", write, masterHandler.DeleteAcademicYear)
+
+		secured.GET("/classes", read, masterHandler.ListClasses)
+		secured.GET("/classes/:id", read, masterHandler.GetClass)
+		secured.POST("/classes", write, masterHandler.CreateClass)
+		secured.PUT("/classes/:id", write, masterHandler.UpdateClass)
+		secured.DELETE("/classes/:id", write, masterHandler.DeleteClass)
+
+		secured.GET("/staff", read, masterHandler.ListStaff)
+		secured.GET("/staff/:id", read, masterHandler.GetStaff)
+		secured.POST("/staff", write, masterHandler.CreateStaff)
+		secured.PUT("/staff/:id", write, masterHandler.UpdateStaff)
+		secured.DELETE("/staff/:id", write, masterHandler.DeleteStaff)
+		secured.POST("/staff/:id/account", write, masterHandler.CreateStaffAccount)
+
+		secured.GET("/students", read, masterHandler.ListStudents)
+		secured.GET("/students/:id", read, masterHandler.GetStudent)
+		secured.POST("/students", write, masterHandler.CreateStudent)
+		secured.POST("/students/import", write, masterHandler.ImportStudents)
+		secured.PUT("/students/:id", write, masterHandler.UpdateStudent)
+		secured.DELETE("/students/:id", write, masterHandler.DeleteStudent)
+		secured.POST("/students/:id/enroll", write, masterHandler.EnrollStudent)
+
+		secured.GET("/subjects", read, masterHandler.ListSubjects)
+		secured.GET("/subjects/:id", read, masterHandler.GetSubject)
+		secured.POST("/subjects", write, masterHandler.CreateSubject)
+		secured.PUT("/subjects/:id", write, masterHandler.UpdateSubject)
+		secured.DELETE("/subjects/:id", write, masterHandler.DeleteSubject)
+
+		secured.GET("/class-subjects", read, masterHandler.ListClassSubjects)
+		secured.POST("/class-subjects", write, masterHandler.CreateClassSubject)
+		secured.DELETE("/class-subjects/:id", write, masterHandler.DeleteClassSubject)
+
+		secured.GET("/holidays", read, masterHandler.ListHolidays)
+		secured.POST("/holidays", write, masterHandler.CreateHoliday)
+		secured.PUT("/holidays/:id", write, masterHandler.UpdateHoliday)
+		secured.DELETE("/holidays/:id", write, masterHandler.DeleteHoliday)
+
+		secured.GET("/enrollments", read, masterHandler.ListEnrollments)
+		secured.POST("/enrollments", write, masterHandler.EnrollStudentFromBody)
+		secured.PATCH("/enrollments/:id", write, masterHandler.UpdateEnrollmentStatus)
 	}
 
 	r.NoRoute(func(c *gin.Context) {
