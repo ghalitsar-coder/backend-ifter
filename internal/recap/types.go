@@ -62,3 +62,35 @@ type Verification struct {
 	Status     string `json:"status_kunci"`
 	VerifiedBy *int64 `json:"verified_by"`
 }
+
+// SyncedPeriod summarizes one monthly student recap period synced from teacher attendance logs.
+type SyncedPeriod struct {
+	Month        int16 `json:"bulan"`
+	Year         int16 `json:"tahun"`
+	StudentCount int64 `json:"student_count"`
+}
+
+// SyncStudentsResult reports how many student recap rows and periods were synced from teacher attendance.
+type SyncStudentsResult struct {
+	TotalSynced   int64          `json:"total_synced"`
+	SyncedPeriods []SyncedPeriod `json:"synced_periods"`
+}
+
+// TeacherAttendanceSession summarizes one attendance session recorded by a teacher for TU visibility.
+type TeacherAttendanceSession struct {
+	SessionID     int64  `json:"session_id"`
+	Tanggal       string `json:"tanggal"`
+	Month         int16  `json:"bulan"`
+	Year          int16  `json:"tahun"`
+	ClassID       int64  `json:"class_id"`
+	ClassName     string `json:"class_name"`
+	TeacherID     int64  `json:"teacher_id"`
+	TeacherName   string `json:"teacher_name"`
+	SubjectName   string `json:"subject_name"`
+	TotalRecorded int32  `json:"total_recorded"`
+	TotalHadir    int32  `json:"total_hadir"`
+	TotalSakit    int32  `json:"total_sakit"`
+	TotalIzin     int32  `json:"total_izin"`
+	TotalAlpa     int32  `json:"total_alpa"`
+	IsLocked      bool   `json:"is_locked"`
+}

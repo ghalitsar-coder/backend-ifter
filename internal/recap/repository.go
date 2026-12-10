@@ -2,6 +2,7 @@ package recap
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -10,6 +11,8 @@ import (
 
 type Repository interface {
 	GenerateStudentRecaps(ctx context.Context, schoolID int64, month, year int16) error
+	SyncAllStudentRecaps(ctx context.Context, schoolID int64) (SyncStudentsResult, error)
+	ListTeacherAttendanceSessions(ctx context.Context, schoolID int64, month, year *int16) ([]TeacherAttendanceSession, error)
 	ListStudentRecaps(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error)
 	ListStudentRecapsLive(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error)
 	ListStudentDailyAttendances(ctx context.Context, studentID, schoolID int64, month, year int16) ([]StudentDailyAttendance, error)
@@ -22,11 +25,12 @@ type Repository interface {
 }
 
 type PostgresRepository struct {
+	pool    *pgxpool.Pool
 	queries *db.Queries
 }
 
 func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
-	return &PostgresRepository{queries: db.New(pool)}
+	return &PostgresRepository{pool: pool, queries: db.New(pool)}
 }
 
 func (r *PostgresRepository) GenerateStudentRecaps(ctx context.Context, schoolID int64, month, year int16) error {
@@ -34,6 +38,148 @@ func (r *PostgresRepository) GenerateStudentRecaps(ctx context.Context, schoolID
 		Bulan: month, Tahun: year, SchoolID: schoolID,
 	})
 	return err
+}
+
+// SyncAllStudentRecaps aggregates every month that has teacher-recorded student attendances
+// into student_attendance_recaps, preserving locked rows and updating draft rows.
+func (r *PostgresRepository) SyncAllStudentRecaps(ctx context.Context, schoolID int64) (SyncStudentsResult, error) {
+	tag, err := r.pool.Exec(ctx, `
+		INSERT INTO student_attendance_recaps (
+			student_id, class_id, bulan, tahun,
+			total_hadir, total_sakit, total_izin, total_alpa,
+			persentase_hadir, status_kunci
+		)
+		SELECT
+			sa.student_id,
+			s.class_id,
+			extract(month FROM s.tanggal)::smallint AS bulan,
+			extract(year FROM s.tanggal)::smallint AS tahun,
+			count(*) FILTER (WHERE sa.status = 'hadir')::integer,
+			count(*) FILTER (WHERE sa.status = 'sakit')::integer,
+			count(*) FILTER (WHERE sa.status = 'izin')::integer,
+			count(*) FILTER (WHERE sa.status = 'alpa')::integer,
+			round(100.0 * count(*) FILTER (WHERE sa.status = 'hadir') / count(*), 2),
+			'draft'
+		FROM student_attendances sa
+		JOIN attendance_sessions s ON s.id = sa.session_id
+		JOIN classes c ON c.id = s.class_id
+		JOIN academic_years ay ON ay.id = c.academic_year_id
+		WHERE ay.school_id = $1
+		GROUP BY sa.student_id, s.class_id, extract(year FROM s.tanggal), extract(month FROM s.tanggal)
+		ON CONFLICT (student_id, class_id, bulan, tahun)
+		DO UPDATE SET
+			total_hadir = EXCLUDED.total_hadir,
+			total_sakit = EXCLUDED.total_sakit,
+			total_izin = EXCLUDED.total_izin,
+			total_alpa = EXCLUDED.total_alpa,
+			persentase_hadir = EXCLUDED.persentase_hadir
+		WHERE student_attendance_recaps.status_kunci = 'draft'`, schoolID)
+	if err != nil {
+		return SyncStudentsResult{}, err
+	}
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT
+			r.bulan,
+			r.tahun,
+			count(*)::bigint AS student_count
+		FROM student_attendance_recaps r
+		JOIN classes c ON c.id = r.class_id
+		JOIN academic_years ay ON ay.id = c.academic_year_id
+		WHERE ay.school_id = $1
+		GROUP BY r.bulan, r.tahun
+		ORDER BY r.tahun DESC, r.bulan DESC`, schoolID)
+	if err != nil {
+		return SyncStudentsResult{}, err
+	}
+	defer rows.Close()
+
+	periods := make([]SyncedPeriod, 0)
+	for rows.Next() {
+		var p SyncedPeriod
+		if err := rows.Scan(&p.Month, &p.Year, &p.StudentCount); err != nil {
+			return SyncStudentsResult{}, err
+		}
+		periods = append(periods, p)
+	}
+	if err := rows.Err(); err != nil {
+		return SyncStudentsResult{}, err
+	}
+
+	return SyncStudentsResult{
+		TotalSynced:   tag.RowsAffected(),
+		SyncedPeriods: periods,
+	}, nil
+}
+
+// ListTeacherAttendanceSessions lists sessions that already contain student attendance entries
+// recorded by teachers, optionally filtered by month and year.
+func (r *PostgresRepository) ListTeacherAttendanceSessions(ctx context.Context, schoolID int64, month, year *int16) ([]TeacherAttendanceSession, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT
+			s.id,
+			s.tanggal::date AS tanggal,
+			extract(month FROM s.tanggal)::smallint AS bulan,
+			extract(year FROM s.tanggal)::smallint AS tahun,
+			s.class_id,
+			c.nama_kelas AS class_name,
+			s.recorded_by,
+			st.nama AS teacher_name,
+			coalesce(subj.nama, 'Presensi Harian') AS subject_name,
+			count(sa.id)::integer AS total_recorded,
+			count(*) FILTER (WHERE sa.status = 'hadir')::integer AS total_hadir,
+			count(*) FILTER (WHERE sa.status = 'sakit')::integer AS total_sakit,
+			count(*) FILTER (WHERE sa.status = 'izin')::integer AS total_izin,
+			count(*) FILTER (WHERE sa.status = 'alpa')::integer AS total_alpa,
+			s.is_locked
+		FROM attendance_sessions s
+		JOIN classes c ON c.id = s.class_id
+		JOIN academic_years ay ON ay.id = c.academic_year_id
+		JOIN staff st ON st.id = s.recorded_by
+		LEFT JOIN class_subjects cs ON cs.id = s.class_subject_id
+		LEFT JOIN subjects subj ON subj.id = cs.subject_id
+		JOIN student_attendances sa ON sa.session_id = s.id
+		WHERE ay.school_id = $1
+		  AND ($2::smallint IS NULL OR extract(month FROM s.tanggal)::smallint = $2)
+		  AND ($3::smallint IS NULL OR extract(year FROM s.tanggal)::smallint = $3)
+		GROUP BY s.id, s.tanggal, s.class_id, c.nama_kelas, c.tingkat, s.recorded_by, st.nama, subj.nama, s.is_locked
+		ORDER BY s.tanggal DESC, c.tingkat, c.nama_kelas, s.id DESC`,
+		schoolID, month, year)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]TeacherAttendanceSession, 0)
+	for rows.Next() {
+		var item TeacherAttendanceSession
+		var tanggal time.Time
+		if err := rows.Scan(
+			&item.SessionID,
+			&tanggal,
+			&item.Month,
+			&item.Year,
+			&item.ClassID,
+			&item.ClassName,
+			&item.TeacherID,
+			&item.TeacherName,
+			&item.SubjectName,
+			&item.TotalRecorded,
+			&item.TotalHadir,
+			&item.TotalSakit,
+			&item.TotalIzin,
+			&item.TotalAlpa,
+			&item.IsLocked,
+		); err != nil {
+			return nil, err
+		}
+		item.Tanggal = tanggal.Format("2006-01-02")
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 func (r *PostgresRepository) ListStudentRecaps(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error) {

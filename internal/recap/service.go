@@ -26,6 +26,40 @@ func (s *Service) GenerateStudentRecaps(ctx context.Context, schoolID int64, mon
 	return s.ListStudentRecaps(ctx, schoolID, month, year)
 }
 
+// SyncAllStudentRecaps pulls every attendance period recorded by teachers into the TU recap table.
+func (s *Service) SyncAllStudentRecaps(ctx context.Context, schoolID int64) (SyncStudentsResult, error) {
+	if schoolID <= 0 {
+		return SyncStudentsResult{}, ErrForbidden
+	}
+	res, err := s.repo.SyncAllStudentRecaps(ctx, schoolID)
+	if err != nil {
+		return SyncStudentsResult{}, fmt.Errorf("sync all student recaps: %w", err)
+	}
+	return res, nil
+}
+
+// ListTeacherAttendanceSessions returns teacher-recorded attendance sessions for TU monitoring.
+// Passing month=0 and year=0 lists every available period for the school.
+func (s *Service) ListTeacherAttendanceSessions(ctx context.Context, schoolID int64, month, year int) ([]TeacherAttendanceSession, error) {
+	if schoolID <= 0 {
+		return nil, ErrForbidden
+	}
+	var monthPtr, yearPtr *int16
+	if month != 0 || year != 0 {
+		m, y, err := validatePeriod(schoolID, month, year)
+		if err != nil {
+			return nil, err
+		}
+		monthPtr = &m
+		yearPtr = &y
+	}
+	items, err := s.repo.ListTeacherAttendanceSessions(ctx, schoolID, monthPtr, yearPtr)
+	if err != nil {
+		return nil, fmt.Errorf("list teacher attendance sessions: %w", err)
+	}
+	return items, nil
+}
+
 // ListStudentRecaps reads the period recap from the attendance log, so a row saved on the
 // attendance page is reflected here without waiting for a generate sweep. Locked recaps keep
 // their verified snapshot.

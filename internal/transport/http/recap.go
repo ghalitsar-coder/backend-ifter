@@ -46,6 +46,46 @@ func (h *recapHandler) GenerateStudentRecaps(c *gin.Context) {
 	response.JSON(c, http.StatusOK, items)
 }
 
+// SyncAllStudentRecaps synchronizes all periods of teacher-recorded attendance into TU recaps.
+func (h *recapHandler) SyncAllStudentRecaps(c *gin.Context) {
+	_, schoolID, ok := recapActor(c)
+	if !ok {
+		return
+	}
+	result, err := h.service.SyncAllStudentRecaps(c.Request.Context(), schoolID)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, result)
+}
+
+// ListTeacherAttendanceSessions returns attendance sessions recorded by teachers.
+func (h *recapHandler) ListTeacherAttendanceSessions(c *gin.Context) {
+	_, schoolID, ok := recapActor(c)
+	if !ok {
+		return
+	}
+	var month, year int
+	monthRaw := c.Query("bulan")
+	yearRaw := c.Query("tahun")
+	if monthRaw != "" || yearRaw != "" {
+		var monthErr, yearErr error
+		month, monthErr = strconv.Atoi(monthRaw)
+		year, yearErr = strconv.Atoi(yearRaw)
+		if monthErr != nil || yearErr != nil {
+			response.Error(c, http.StatusUnprocessableEntity, "invalid_period", "bulan and tahun are required integers")
+			return
+		}
+	}
+	items, err := h.service.ListTeacherAttendanceSessions(c.Request.Context(), schoolID, month, year)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, items)
+}
+
 func (h *recapHandler) ListStudentRecaps(c *gin.Context) {
 	_, schoolID, ok := recapActor(c)
 	if !ok {

@@ -267,6 +267,17 @@ func (routeRecapRepository) GenerateStudentRecaps(context.Context, int64, int16,
 	return nil
 }
 
+func (routeRecapRepository) SyncAllStudentRecaps(context.Context, int64) (recap.SyncStudentsResult, error) {
+	return recap.SyncStudentsResult{
+		TotalSynced:   2,
+		SyncedPeriods: []recap.SyncedPeriod{{Month: 12, Year: 2026, StudentCount: 2}},
+	}, nil
+}
+
+func (routeRecapRepository) ListTeacherAttendanceSessions(context.Context, int64, *int16, *int16) ([]recap.TeacherAttendanceSession, error) {
+	return []recap.TeacherAttendanceSession{{SessionID: 1, ClassName: "1A", TeacherName: "Ibu Sari"}}, nil
+}
+
 func (routeRecapRepository) ListStudentRecaps(context.Context, int64, int16, int16) ([]recap.StudentRecap, error) {
 	return []recap.StudentRecap{}, nil
 }
@@ -306,36 +317,58 @@ func (routeRecapRepository) VerifyStaffRecap(context.Context, int64, int64, int6
 func TestStudentRecapRoutesRequireTUOrAdmin(t *testing.T) {
 	deps := testAuthDeps(t)
 	deps.Recaps = recap.NewService(routeRecapRepository{})
+	secret := strings.Repeat("r", 32)
+	tokens := auth.NewTokenService(config.AuthConfig{JWTSecret: secret, JWTIssuer: "test-issuer", JWTAudience: "test-audience", AccessTokenTTL: time.Hour})
+	deps.Tokens = tokens
 	router := New(deps)
 
-	var login struct {
-		Data struct {
-			Token string `json:"token"`
-		} `json:"data"`
+	guruToken, err := tokens.Issue("1", []string{"guru"}, 1)
+	if err != nil {
+		t.Fatalf("issue guru token: %v", err)
 	}
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/auth/login", `{"username":"guru1","password":"guru123"}`, ""))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("login status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &login); err != nil {
-		t.Fatalf("decode login: %v", err)
+	tuToken, err := tokens.Issue("2", []string{"tu"}, 1)
+	if err != nil {
+		t.Fatalf("issue tu token: %v", err)
 	}
 
-	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/recaps/students", `{"bulan":10,"tahun":2026}`, "Bearer "+login.Data.Token))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/recaps/students", `{"bulan":10,"tahun":2026}`, "Bearer "+guruToken))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("guru generate status = %d, want %d: %s", rec.Code, http.StatusForbidden, rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students?bulan=10&tahun=2026", "", "Bearer "+login.Data.Token))
+	router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/recaps/students/sync", "", "Bearer "+guruToken))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("guru sync status = %d, want %d: %s", rec.Code, http.StatusForbidden, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students/sources", "", "Bearer "+guruToken))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("guru sources status = %d, want %d: %s", rec.Code, http.StatusForbidden, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/recaps/students/sync", "", "Bearer "+tuToken))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"total_synced":2`) {
+		t.Fatalf("tu sync = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students/sources", "", "Bearer "+tuToken))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"class_name":"1A"`) {
+		t.Fatalf("tu sources = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students?bulan=10&tahun=2026", "", "Bearer "+guruToken))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("guru list status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students/3/daily?bulan=10&tahun=2026", "", "Bearer "+login.Data.Token))
+	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students/3/daily?bulan=10&tahun=2026", "", "Bearer "+guruToken))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("guru daily status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}

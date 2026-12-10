@@ -10,6 +10,8 @@ import (
 
 type fakeRepository struct {
 	generateFn      func(context.Context, int64, int16, int16) error
+	syncAllFn       func(context.Context, int64) (SyncStudentsResult, error)
+	sourcesFn       func(context.Context, int64, *int16, *int16) ([]TeacherAttendanceSession, error)
 	listFn          func(context.Context, int64, int16, int16) ([]StudentRecap, error)
 	liveFn          func(context.Context, int64, int16, int16) ([]StudentRecap, error)
 	dailyFn         func(context.Context, int64, int64, int16, int16) ([]StudentDailyAttendance, error)
@@ -23,6 +25,20 @@ type fakeRepository struct {
 
 func (f fakeRepository) GenerateStudentRecaps(ctx context.Context, schoolID int64, month, year int16) error {
 	return f.generateFn(ctx, schoolID, month, year)
+}
+
+func (f fakeRepository) SyncAllStudentRecaps(ctx context.Context, schoolID int64) (SyncStudentsResult, error) {
+	if f.syncAllFn == nil {
+		return SyncStudentsResult{}, nil
+	}
+	return f.syncAllFn(ctx, schoolID)
+}
+
+func (f fakeRepository) ListTeacherAttendanceSessions(ctx context.Context, schoolID int64, month, year *int16) ([]TeacherAttendanceSession, error) {
+	if f.sourcesFn == nil {
+		return []TeacherAttendanceSession{}, nil
+	}
+	return f.sourcesFn(ctx, schoolID, month, year)
 }
 
 func (f fakeRepository) ListStudentRecaps(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error) {
@@ -229,5 +245,52 @@ func TestListStudentDailyAttendancesRejectsUnknownStudent(t *testing.T) {
 
 	if _, err := svc.ListStudentDailyAttendances(context.Background(), 0, 12, 10, 2026); !errors.Is(err, ErrInvalidID) {
 		t.Fatalf("error = %v, want ErrInvalidID", err)
+	}
+}
+
+func TestSyncAllStudentRecapsRequiresSchoolAndDelegates(t *testing.T) {
+	svc := NewService(fakeRepository{
+		syncAllFn: func(_ context.Context, schoolID int64) (SyncStudentsResult, error) {
+			return SyncStudentsResult{
+				TotalSynced:   5,
+				SyncedPeriods: []SyncedPeriod{{Month: 12, Year: 2026, StudentCount: 5}},
+			}, nil
+		},
+	})
+
+	if _, err := svc.SyncAllStudentRecaps(context.Background(), 0); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("error = %v, want ErrForbidden", err)
+	}
+
+	got, err := svc.SyncAllStudentRecaps(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("SyncAllStudentRecaps() error = %v", err)
+	}
+	if got.TotalSynced != 5 || len(got.SyncedPeriods) != 1 || got.SyncedPeriods[0].Month != 12 {
+		t.Fatalf("result = %+v", got)
+	}
+}
+
+func TestListTeacherAttendanceSessionsValidatesOptionalPeriod(t *testing.T) {
+	var gotMonth, gotYear *int16
+	svc := NewService(fakeRepository{
+		sourcesFn: func(_ context.Context, _ int64, month, year *int16) ([]TeacherAttendanceSession, error) {
+			gotMonth, gotYear = month, year
+			return []TeacherAttendanceSession{{SessionID: 1, ClassName: "1A", TotalRecorded: 3}}, nil
+		},
+	})
+
+	items, err := svc.ListTeacherAttendanceSessions(context.Background(), 1, 0, 0)
+	if err != nil || len(items) != 1 || gotMonth != nil || gotYear != nil {
+		t.Fatalf("all-periods = %+v, %v, month=%v, year=%v", items, err, gotMonth, gotYear)
+	}
+
+	if _, err := svc.ListTeacherAttendanceSessions(context.Background(), 1, 13, 2026); !errors.Is(err, ErrInvalidPeriod) {
+		t.Fatalf("error = %v, want ErrInvalidPeriod", err)
+	}
+
+	items, err = svc.ListTeacherAttendanceSessions(context.Background(), 1, 12, 2026)
+	if err != nil || len(items) != 1 || gotMonth == nil || *gotMonth != 12 || gotYear == nil || *gotYear != 2026 {
+		t.Fatalf("filtered = %+v, %v", items, err)
 	}
 }

@@ -165,6 +165,8 @@ func New(d Deps) *gin.Engine {
 		readStudentRecaps := middleware.RequireRoles("guru", "tu", "admin")
 		tu := middleware.RequireRoles("tu", "admin")
 		secured.POST("/recaps/students", tu, recapHandler.GenerateStudentRecaps)
+		secured.POST("/recaps/students/sync", tu, recapHandler.SyncAllStudentRecaps)
+		secured.GET("/recaps/students/sources", tu, recapHandler.ListTeacherAttendanceSessions)
 		secured.GET("/recaps/students", readStudentRecaps, recapHandler.ListStudentRecaps)
 		secured.GET("/recaps/students/:id/daily", readStudentRecaps, recapHandler.ListStudentDailyAttendances)
 		secured.POST("/recaps/students/:id/verify", tu, recapHandler.VerifyStudentRecap)
