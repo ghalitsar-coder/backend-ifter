@@ -857,3 +857,32 @@ func jsonRequest(method, path, body, authorization string) *http.Request {
 	}
 	return req
 }
+
+func (routeRecapRepository) ListTeacherAttendanceSessions(context.Context, int64, *int16, *int16) ([]recap.TeacherAttendanceSession, error) {
+	return []recap.TeacherAttendanceSession{}, nil
+}
+
+func TestTeacherAttendanceSourceRoute(t *testing.T) {
+	deps := testAuthDeps(t)
+	deps.Recaps = recap.NewService(routeRecapRepository{})
+	router := New(deps)
+	for _, tc := range []struct {
+		role, query string
+		status      int
+	}{
+		{"tu", "", http.StatusOK}, {"admin", "?bulan=11&tahun=1997", http.StatusOK},
+		{"guru", "", http.StatusForbidden}, {"kepala_sekolah", "", http.StatusForbidden},
+		{"tu", "?bulan=11", http.StatusUnprocessableEntity}, {"tu", "?bulan=abc&tahun=1997", http.StatusUnprocessableEntity},
+		{"tu", "?bulan=0&tahun=0", http.StatusUnprocessableEntity},
+	} {
+		token, err := deps.Tokens.(*auth.TokenService).Issue("1", []string{tc.role}, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/recaps/students/sources"+tc.query, "", "Bearer "+token))
+		if rec.Code != tc.status {
+			t.Errorf("%s %q: status %d, want %d: %s", tc.role, tc.query, rec.Code, tc.status, rec.Body.String())
+		}
+	}
+}

@@ -500,6 +500,83 @@ func (q *Queries) ListStudentDailyAttendances(ctx context.Context, arg ListStude
 	return items, nil
 }
 
+const listTeacherAttendanceSessions = `-- name: ListTeacherAttendanceSessions :many
+SELECT s.id AS session_id, d.tanggal, EXTRACT(MONTH FROM d.tanggal)::smallint AS bulan,
+       EXTRACT(YEAR FROM d.tanggal)::smallint AS tahun, c.id AS class_id, c.nama_kelas AS class_name,
+       st.id AS teacher_id, st.nama AS teacher_name,
+       count(*)::integer AS total_recorded,
+       count(*) FILTER (WHERE d.status = 'hadir')::integer AS total_hadir,
+       count(*) FILTER (WHERE d.status = 'sakit')::integer AS total_sakit,
+       count(*) FILTER (WHERE d.status = 'izin')::integer AS total_izin,
+       count(*) FILTER (WHERE d.status = 'alpa')::integer AS total_alpa
+FROM student_recap_daily_source d
+JOIN attendance_sessions s ON s.id = d.session_id
+JOIN classes c ON c.id = d.class_id
+JOIN staff st ON st.id = s.recorded_by
+JOIN users u ON u.id = st.user_id AND u.school_id = d.school_id
+WHERE d.school_id = $1 AND d.is_locked AND d.status IS NOT NULL
+  AND ($2::smallint IS NULL OR EXTRACT(MONTH FROM d.tanggal) = $2)
+  AND ($3::smallint IS NULL OR EXTRACT(YEAR FROM d.tanggal) = $3)
+GROUP BY s.id, d.tanggal, c.id, c.nama_kelas, c.tingkat, st.id, st.nama
+ORDER BY d.tanggal DESC, c.tingkat, c.nama_kelas, s.id DESC
+`
+
+type ListTeacherAttendanceSessionsParams struct {
+	SchoolID int64  `json:"school_id"`
+	Bulan    *int16 `json:"bulan"`
+	Tahun    *int16 `json:"tahun"`
+}
+
+type ListTeacherAttendanceSessionsRow struct {
+	SessionID     int64     `json:"session_id"`
+	Tanggal       time.Time `json:"tanggal"`
+	Bulan         int16     `json:"bulan"`
+	Tahun         int16     `json:"tahun"`
+	ClassID       int64     `json:"class_id"`
+	ClassName     string    `json:"class_name"`
+	TeacherID     int64     `json:"teacher_id"`
+	TeacherName   string    `json:"teacher_name"`
+	TotalRecorded int32     `json:"total_recorded"`
+	TotalHadir    int32     `json:"total_hadir"`
+	TotalSakit    int32     `json:"total_sakit"`
+	TotalIzin     int32     `json:"total_izin"`
+	TotalAlpa     int32     `json:"total_alpa"`
+}
+
+func (q *Queries) ListTeacherAttendanceSessions(ctx context.Context, arg ListTeacherAttendanceSessionsParams) ([]ListTeacherAttendanceSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listTeacherAttendanceSessions, arg.SchoolID, arg.Bulan, arg.Tahun)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTeacherAttendanceSessionsRow{}
+	for rows.Next() {
+		var i ListTeacherAttendanceSessionsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.Tanggal,
+			&i.Bulan,
+			&i.Tahun,
+			&i.ClassID,
+			&i.ClassName,
+			&i.TeacherID,
+			&i.TeacherName,
+			&i.TotalRecorded,
+			&i.TotalHadir,
+			&i.TotalSakit,
+			&i.TotalIzin,
+			&i.TotalAlpa,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockStudentRecapClass = `-- name: LockStudentRecapClass :one
 SELECT c.id
 FROM student_attendance_recaps r

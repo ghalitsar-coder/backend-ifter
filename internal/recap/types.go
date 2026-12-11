@@ -83,3 +83,22 @@ type Verification struct {
 	Status     string `json:"status_kunci"`
 	VerifiedBy *int64 `json:"verified_by"`
 }
+
+// TeacherAttendanceSession summarizes one attendance session recorded by a teacher for TU visibility.
+type TeacherAttendanceSession struct {
+	SessionID     int64  `json:"session_id"`
+	Tanggal       string `json:"tanggal"`
+	Month         int16  `json:"bulan"`
+	Year          int16  `json:"tahun"`
+	ClassID       int64  `json:"class_id"`
+	ClassName     string `json:"class_name"`
+	TeacherID     int64  `json:"teacher_id"`
+	TeacherName   string `json:"teacher_name"`
+	SubjectName   string `json:"subject_name"`
+	TotalRecorded int32  `json:"total_recorded"`
+	TotalHadir    int32  `json:"total_hadir"`
+	TotalSakit    int32  `json:"total_sakit"`
+	TotalIzin     int32  `json:"total_izin"`
+	TotalAlpa     int32  `json:"total_alpa"`
+	IsLocked      bool   `json:"is_locked"`
+}

@@ -160,3 +160,20 @@ func validatePeriod(schoolID int64, month, year int) (int16, int16, error) {
 	}
 	return int16(month), int16(year), nil
 }
+
+func (s *Service) ListTeacherAttendanceSessions(ctx context.Context, schoolID int64, month, year *int) ([]TeacherAttendanceSession, error) {
+	if schoolID <= 0 {
+		return nil, ErrForbidden
+	}
+	if month == nil && year == nil {
+		return s.repo.ListTeacherAttendanceSessions(ctx, schoolID, nil, nil)
+	}
+	if month == nil || year == nil {
+		return nil, ErrInvalidPeriod
+	}
+	m, y, err := validatePeriod(schoolID, *month, *year)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListTeacherAttendanceSessions(ctx, schoolID, &m, &y)
+}

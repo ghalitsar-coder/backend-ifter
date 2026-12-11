@@ -87,6 +87,34 @@ func TestPostgresStudentRecapIntegration(t *testing.T) {
 	dailyAttendanceID := insert("INSERT INTO student_attendances (session_id, student_id, status) VALUES ($1, $2, 'hadir') RETURNING id", dailyID, studentID)
 	insert("INSERT INTO student_attendances (session_id, student_id, status) VALUES ($1, $2, 'hadir') RETURNING id", subjectSessionID, studentID)
 
+	// Even recorded open and subject sessions do not supply finalized daily marks.
+	insert("INSERT INTO student_attendances (session_id, student_id, status) VALUES ($1, $2, 'sakit') RETURNING id", pendingDailyID, studentID)
+	m, y, offMonth := month, year, 10
+	for _, tc := range []struct {
+		name        string
+		school      int64
+		month, year *int
+		want        int
+	}{
+		{"all", schoolID, nil, nil, 1},
+		{"matching period", schoolID, &m, &y, 1},
+		{"other period", schoolID, &offMonth, &y, 0},
+		{"other school", schoolID + 999999, nil, nil, 0},
+	} {
+		sources, err := svc.ListTeacherAttendanceSessions(ctx, tc.school, tc.month, tc.year)
+		if err != nil || len(sources) != tc.want {
+			t.Fatalf("%s sources = %+v, %v", tc.name, sources, err)
+		}
+		if tc.want > 0 {
+			got := sources[0]
+			if got.SessionID != dailyID || got.TeacherID != teacher || got.TotalRecorded != 1 || got.TotalHadir != 1 || !got.IsLocked || got.Tanggal != "1997-11-10" {
+				t.Fatalf("%s source = %+v", tc.name, got)
+			}
+		}
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM student_attendances WHERE session_id = $1", pendingDailyID); err != nil {
+		t.Fatal(err)
+	}
 	items, err := svc.GenerateStudentRecaps(ctx, schoolID, month, year)
 	if err != nil || len(items) != 1 || items[0].TotalHadir != 1 || items[0].TotalScheduled != 2 || items[0].TotalMissing != 1 || items[0].AttendanceRate != 50 {
 		t.Fatalf("daily roster and subject totals = %+v, %v; want 1 present, 1 missing and 50%%", items, err)

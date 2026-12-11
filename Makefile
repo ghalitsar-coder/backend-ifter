@@ -2,6 +2,8 @@ APP_NAME := api
 MODULE   := github.com/ghalitsar-coder/backend-ifter
 VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
+# Resolve the Go-installed CLI when it is outside the shell PATH.
+MIGRATE ?= $(shell command -v migrate 2>/dev/null || printf '%s/bin/migrate' "$$(go env GOPATH)")
 DATABASE_URL ?= postgres://app:app@localhost:5432/app?sslmode=disable
 
 # Keep Git metadata and archived checkouts out of formatting.
@@ -21,7 +23,7 @@ dev: ## One command: start Postgres, migrate, run the API
 	until docker compose exec -T postgres pg_isready -U app -d app >/dev/null 2>&1; do \
 		printf '.'; sleep 1; \
 	done; echo ' ready'
-	migrate -path db/migrations -database "$(DATABASE_URL)" up
+	"$(MIGRATE)" -path db/migrations -database "$(DATABASE_URL)" up
 	@echo 'API on http://localhost:8080'
 	@$(MAKE) --no-print-directory run
 
@@ -68,14 +70,14 @@ db-down: ## Stop local services
 	docker compose down
 
 migrate-up: ## Apply all migrations
-	migrate -path db/migrations -database "$(DATABASE_URL)" up
+	"$(MIGRATE)" -path db/migrations -database "$(DATABASE_URL)" up
 
 migrate-down: ## Roll back one migration
-	migrate -path db/migrations -database "$(DATABASE_URL)" down 1
+	"$(MIGRATE)" -path db/migrations -database "$(DATABASE_URL)" down 1
 
 migrate-create: ## Create a migration: make migrate-create name=add_x
 	@if [ -z "$(name)" ]; then echo "usage: make migrate-create name=add_x"; exit 1; fi
-	migrate create -ext sql -dir db/migrations -seq "$(name)"
+	"$(MIGRATE)" create -ext sql -dir db/migrations -seq "$(name)"
 
 sqlc: ## Regenerate the typed data layer
 	sqlc generate

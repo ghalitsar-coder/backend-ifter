@@ -11,6 +11,7 @@ import (
 )
 
 type Repository interface {
+	ListTeacherAttendanceSessions(ctx context.Context, schoolID int64, month, year *int16) ([]TeacherAttendanceSession, error)
 	GenerateStudentRecaps(ctx context.Context, schoolID int64, month, year int16) error
 	ListStudentRecaps(ctx context.Context, schoolID int64, month, year int16) ([]StudentRecap, error)
 	ListStudentRecapsLive(ctx context.Context, schoolID int64, month, year int16, scope StudentReadScope) ([]StudentRecap, error)
@@ -203,4 +204,21 @@ func (r *PostgresRepository) VerifyStaffRecap(ctx context.Context, id, schoolID,
 		return Verification{}, err
 	}
 	return result, nil
+}
+
+func (r *PostgresRepository) ListTeacherAttendanceSessions(ctx context.Context, schoolID int64, month, year *int16) ([]TeacherAttendanceSession, error) {
+	rows, err := r.queries.ListTeacherAttendanceSessions(ctx, db.ListTeacherAttendanceSessionsParams{SchoolID: schoolID, Bulan: month, Tahun: year})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]TeacherAttendanceSession, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, TeacherAttendanceSession{
+			SessionID: row.SessionID, Tanggal: row.Tanggal.Format("2006-01-02"), Month: row.Bulan, Year: row.Tahun,
+			ClassID: row.ClassID, ClassName: row.ClassName, TeacherID: row.TeacherID, TeacherName: row.TeacherName,
+			SubjectName: "Presensi Harian", IsLocked: true, TotalRecorded: row.TotalRecorded,
+			TotalHadir: row.TotalHadir, TotalSakit: row.TotalSakit, TotalIzin: row.TotalIzin, TotalAlpa: row.TotalAlpa,
+		})
+	}
+	return items, nil
 }

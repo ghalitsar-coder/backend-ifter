@@ -240,3 +240,24 @@ func (h *recapHandler) writeError(c *gin.Context, err error) {
 		response.Error(c, http.StatusInternalServerError, "internal_error", "internal server error")
 	}
 }
+
+func (h *recapHandler) ListTeacherAttendanceSessions(c *gin.Context) {
+	_, schoolID, ok := recapActor(c)
+	if !ok {
+		return
+	}
+	var period struct {
+		Month *int `form:"bulan"`
+		Year  *int `form:"tahun"`
+	}
+	if err := c.ShouldBindQuery(&period); err != nil {
+		h.writeError(c, recap.ErrInvalidPeriod)
+		return
+	}
+	items, err := h.service.ListTeacherAttendanceSessions(c.Request.Context(), schoolID, period.Month, period.Year)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, items)
+}

@@ -233,3 +233,7 @@ func TestListStudentDailyAttendancesRejectsUnknownStudent(t *testing.T) {
 		t.Fatalf("error = %v, want ErrInvalidID", err)
 	}
 }
+
+func (f fakeRepository) ListTeacherAttendanceSessions(context.Context, int64, *int16, *int16) ([]TeacherAttendanceSession, error) {
+	return []TeacherAttendanceSession{}, nil
+}

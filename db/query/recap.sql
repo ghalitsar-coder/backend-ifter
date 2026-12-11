@@ -249,3 +249,23 @@ WHERE r.id = sqlc.arg(id) AND r.staff_id = st.id AND u.school_id = sqlc.arg(scho
   AND r.source_revision = sqlc.arg(source_revision)::text
   AND make_date(r.tahun, r.bulan, 1) < date_trunc('month', now() AT TIME ZONE sc.time_zone)::date
 RETURNING r.id, r.status_kunci, r.verified_by;
+
+-- name: ListTeacherAttendanceSessions :many
+SELECT s.id AS session_id, d.tanggal, EXTRACT(MONTH FROM d.tanggal)::smallint AS bulan,
+       EXTRACT(YEAR FROM d.tanggal)::smallint AS tahun, c.id AS class_id, c.nama_kelas AS class_name,
+       st.id AS teacher_id, st.nama AS teacher_name,
+       count(*)::integer AS total_recorded,
+       count(*) FILTER (WHERE d.status = 'hadir')::integer AS total_hadir,
+       count(*) FILTER (WHERE d.status = 'sakit')::integer AS total_sakit,
+       count(*) FILTER (WHERE d.status = 'izin')::integer AS total_izin,
+       count(*) FILTER (WHERE d.status = 'alpa')::integer AS total_alpa
+FROM student_recap_daily_source d
+JOIN attendance_sessions s ON s.id = d.session_id
+JOIN classes c ON c.id = d.class_id
+JOIN staff st ON st.id = s.recorded_by
+JOIN users u ON u.id = st.user_id AND u.school_id = d.school_id
+WHERE d.school_id = sqlc.arg(school_id) AND d.is_locked AND d.status IS NOT NULL
+  AND (sqlc.narg(bulan)::smallint IS NULL OR EXTRACT(MONTH FROM d.tanggal) = sqlc.narg(bulan))
+  AND (sqlc.narg(tahun)::smallint IS NULL OR EXTRACT(YEAR FROM d.tanggal) = sqlc.narg(tahun))
+GROUP BY s.id, d.tanggal, c.id, c.nama_kelas, c.tingkat, st.id, st.nama
+ORDER BY d.tanggal DESC, c.tingkat, c.nama_kelas, s.id DESC;
