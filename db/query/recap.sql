@@ -1,12 +1,17 @@
--- name: GenerateStudentAttendanceRecaps :execrows
+-- name: GenerateStudentAttendanceRecaps :one
+WITH source AS (
+    SELECT totals.* FROM student_recap_source_totals totals
+    WHERE totals.school_id = sqlc.arg(school_id) AND totals.bulan = sqlc.arg(bulan) AND totals.tahun = sqlc.arg(tahun)
+), ready AS (
+    SELECT EXISTS (SELECT 1 FROM source WHERE total_dijadwalkan > total_belum_tercatat) AS available
+), generated AS (
 INSERT INTO student_attendance_recaps (
     student_id, class_id, bulan, tahun, total_hadir, total_sakit, total_izin, total_alpa,
     total_dijadwalkan, total_belum_tercatat, persentase_hadir, source_revision
 )
 SELECT l.student_id, l.class_id, l.bulan, l.tahun, l.total_hadir, l.total_sakit, l.total_izin, l.total_alpa,
        l.total_dijadwalkan, l.total_belum_tercatat, l.persentase_hadir, l.source_revision
-FROM student_recap_source_totals l
-WHERE l.school_id = sqlc.arg(school_id) AND l.bulan = sqlc.arg(bulan) AND l.tahun = sqlc.arg(tahun)
+FROM source l WHERE (SELECT available FROM ready)
 ON CONFLICT (student_id, class_id, bulan, tahun)
 DO UPDATE SET
     total_hadir = EXCLUDED.total_hadir,
@@ -17,7 +22,8 @@ DO UPDATE SET
     total_belum_tercatat = EXCLUDED.total_belum_tercatat,
     persentase_hadir = EXCLUDED.persentase_hadir,
     source_revision = EXCLUDED.source_revision
-WHERE student_attendance_recaps.status_kunci = 'draft';
+WHERE student_attendance_recaps.status_kunci = 'draft'
+) SELECT available FROM ready;
 
 -- name: ListStudentAttendanceRecapsLive :many
 WITH live AS (
@@ -28,7 +34,7 @@ WITH live AS (
     FROM student_attendance_recaps r
     JOIN classes c ON c.id = r.class_id
     JOIN academic_years ay ON ay.id = c.academic_year_id
-    WHERE ay.school_id = sqlc.arg(school_id)
+    WHERE NOT ay.is_demo AND ay.school_id = sqlc.arg(school_id)
       AND r.bulan = sqlc.arg(bulan) AND r.tahun = sqlc.arg(tahun) AND r.status_kunci = 'dikunci'
 ), recap_keys AS (
     SELECT l.student_id, l.class_id FROM live l
@@ -56,7 +62,7 @@ LEFT JOIN live l ON l.student_id = k.student_id AND l.class_id = k.class_id
 LEFT JOIN student_attendance_recaps r
     ON r.student_id = k.student_id AND r.class_id = k.class_id
    AND r.bulan = sqlc.arg(bulan) AND r.tahun = sqlc.arg(tahun)
-WHERE ay.school_id = sqlc.arg(school_id)
+WHERE NOT ay.is_demo AND ay.school_id = sqlc.arg(school_id)
   AND (sqlc.narg(teacher_user_id)::bigint IS NULL OR EXISTS (
       SELECT 1 FROM staff teacher
       JOIN users u ON u.id = teacher.user_id AND u.school_id = ay.school_id
@@ -82,7 +88,7 @@ JOIN classes c ON c.id = s.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
 LEFT JOIN student_attendances sa ON sa.session_id = s.id AND sa.student_id = roster.student_id
 WHERE roster.student_id = sqlc.arg(student_id)
-  AND ay.school_id = sqlc.arg(school_id)
+  AND NOT ay.is_demo AND ay.school_id = sqlc.arg(school_id)
   AND s.tanggal >= make_date(sqlc.arg(tahun)::integer, sqlc.arg(bulan)::integer, 1)
   AND s.tanggal < (make_date(sqlc.arg(tahun)::integer, sqlc.arg(bulan)::integer, 1) + interval '1 month')::date
   AND (sqlc.narg(class_id)::bigint IS NULL OR s.class_id = sqlc.narg(class_id))
@@ -107,7 +113,7 @@ FROM student_attendance_recaps r
 JOIN students st ON st.id = r.student_id
 JOIN classes c ON c.id = r.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE ay.school_id = sqlc.arg(school_id) AND r.bulan = sqlc.arg(bulan) AND r.tahun = sqlc.arg(tahun)
+WHERE NOT ay.is_demo AND ay.school_id = sqlc.arg(school_id) AND r.bulan = sqlc.arg(bulan) AND r.tahun = sqlc.arg(tahun)
 ORDER BY c.tingkat, c.nama_kelas, st.nama, st.id;
 
 -- name: StudentAttendanceRecapStatus :one
@@ -115,14 +121,14 @@ SELECT r.status_kunci
 FROM student_attendance_recaps r
 JOIN classes c ON c.id = r.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE r.id = sqlc.arg(id) AND ay.school_id = sqlc.arg(school_id);
+WHERE r.id = sqlc.arg(id) AND NOT ay.is_demo AND ay.school_id = sqlc.arg(school_id);
 
 -- name: LockStudentRecapClass :one
 SELECT c.id
 FROM student_attendance_recaps r
 JOIN classes c ON c.id = r.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE r.id = sqlc.arg(id) AND ay.school_id = sqlc.arg(school_id)
+WHERE r.id = sqlc.arg(id) AND NOT ay.is_demo AND ay.school_id = sqlc.arg(school_id)
 FOR NO KEY UPDATE OF c;
 
 -- name: VerifyStudentAttendanceRecap :one

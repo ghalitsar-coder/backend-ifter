@@ -58,19 +58,3 @@ func (r *PostgresRepository) SetPassword(ctx context.Context, npsn, username, pa
 		Npsn: npsn, Username: username, PasswordHash: passwordHash,
 	})
 }
-
-func (r *PostgresRepository) RegisterSchoolAdmin(ctx context.Context, in RegisterInput, username, passwordHash string) (RegisterResult, error) {
-	row, err := r.queries.RegisterSchoolAdmin(ctx, db.RegisterSchoolAdminParams{
-		Npsn:         in.NPSN,
-		SchoolName:   in.SchoolName,
-		Jenjang:      in.Jenjang,
-		Username:     username,
-		PasswordHash: passwordHash,
-		Nama:         in.AdminName,
-		NoHp:         &in.Phone,
-	})
-	if err != nil {
-		return RegisterResult{}, err
-	}
-	return RegisterResult{UserID: row.ID, SchoolID: row.SchoolID, Username: row.Username}, nil
-}

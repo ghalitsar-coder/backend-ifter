@@ -50,10 +50,10 @@ WITH sample_students(nis, nisn, nama, jenis_kelamin, no_hp_ortu, nama_kelas) AS 
         ('1021', '0111000021', 'Ilham Fauzan',      'L', '6281210001021', '6B'),
         ('1022', '0111000022', 'Rania Kartika',     'P', '6281210001022', '6B')
 )
-INSERT INTO students (nis, nisn, nama, jenis_kelamin, no_hp_ortu)
-SELECT nis, nisn, nama, jenis_kelamin, no_hp_ortu
+INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu)
+SELECT 1, nis, nisn, nama, jenis_kelamin, no_hp_ortu
 FROM sample_students
-ON CONFLICT (nis) DO UPDATE
+ON CONFLICT (school_id, nis) DO UPDATE
 SET no_hp_ortu = COALESCE(students.no_hp_ortu, EXCLUDED.no_hp_ortu);
 
 -- Enroll inserted students into their respective SD classes if they do not yet have an active enrollment.
@@ -74,7 +74,7 @@ WITH sample_enroll(nis, nama_kelas) AS (
 INSERT INTO class_enrollments (class_id, student_id, status, tgl_masuk)
 SELECT c.id, s.id, 'aktif', ay.tgl_mulai
 FROM sample_enroll se
-JOIN students s ON s.nis = se.nis
+JOIN students s ON s.school_id = 1 AND s.nis = se.nis
 JOIN classes c ON c.nama_kelas = se.nama_kelas
 JOIN academic_years ay ON ay.id = c.academic_year_id AND ay.school_id = 1 AND ay.is_active = TRUE
 WHERE NOT EXISTS (
@@ -93,7 +93,7 @@ FROM (VALUES
     ('1011', 'KRP-01', 3,  'Rambut melebihi kerah baju seragam sekolah.', 'Diingatkan untuk merapikan rambut', CURRENT_DATE),
     ('0002', 'PRL-01', 2,  'Terlambat datang 10 menit saat jam masuk kelas 1A.', 'Selesai', CURRENT_DATE)
 ) AS v(nis, kode, poin, keterangan, tindak_lanjut, tanggal)
-JOIN students s ON s.nis = v.nis
+JOIN students s ON s.school_id = 1 AND s.nis = v.nis
 JOIN violation_types vt ON vt.school_id = 1 AND vt.kode = v.kode
 WHERE NOT EXISTS (SELECT 1 FROM student_violations WHERE school_id = 1);
 
@@ -110,7 +110,7 @@ FROM (VALUES
     ('1015', CURRENT_DATE - INTERVAL '2 days', 'Pembinaan Pengendalian Emosi & Interaksi Teman Sebaya', 'Siswa bersedia meminta maaf kepada teman dan membuat komitmen perilaku baik di kelas 5A.', 'Pemantauan harian oleh wali kelas selama 2 minggu', 'ongoing'),
     ('1007', CURRENT_DATE - INTERVAL '1 day',  'Edukasi Ketertiban Barang Bawaan Sekolah', 'Orang tua sudah dihubungi terkait aturan tidak membawa perangkat elektronik ke SD.', 'Orang tua mengambil barang di ruang kesiswaan', 'completed')
 ) AS v(nis, tanggal, topik, catatan, tindak_lanjut, status)
-JOIN students s ON s.nis = v.nis
+JOIN students s ON s.school_id = 1 AND s.nis = v.nis
 WHERE NOT EXISTS (SELECT 1 FROM counseling_records WHERE school_id = 1);
 
 INSERT INTO parent_summons (school_id, student_id, created_by, nomor_surat, tanggal_surat, jadwal_pertemuan, ruangan, alasan, nama_ortu, no_hp_ortu, status)
@@ -129,7 +129,7 @@ FROM (VALUES
     ('1015', '001/SD-BA/KESISWAAN/XI/2026', CURRENT_TIMESTAMP + INTERVAL '2 days', 'Ruang Bimbingan Konseling (BK) SD Islam Bakti Asih', 'Akumulasi poin pelanggaran mencapai 50 poin (Perkelahian / Bullying) — Pembinaan bersama orang tua dan penerbitan SP1.', 'Bapak Hendra Pratama', 'draft'),
     ('1007', '002/SD-BA/KESISWAAN/XI/2026', CURRENT_TIMESTAMP + INTERVAL '1 day',  'Ruang Kesiswaan SD Islam Bakti Asih', 'Pembinaan tata tertib membawa barang terlarang di sekolah & klarifikasi wali kelas 3A.', 'Bapak Joko Susilo', 'sent')
 ) AS v(nis, nomor_surat, jadwal_pertemuan, ruangan, alasan, nama_ortu, status)
-JOIN students s ON s.nis = v.nis
+JOIN students s ON s.school_id = 1 AND s.nis = v.nis
 WHERE NOT EXISTS (SELECT 1 FROM parent_summons WHERE school_id = 1)
 ON CONFLICT (school_id, nomor_surat) DO NOTHING;
 

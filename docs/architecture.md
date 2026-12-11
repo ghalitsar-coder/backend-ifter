@@ -11,7 +11,7 @@ cmd/api
         ├── internal/attendance   (service + repository + domain types)
         ├── internal/recap        (TU student and staff attendance recap workflows)
         ├── internal/qrattendance (TU QR sessions and staff check-in/out)
-        ├── internal/auth       (token, login and registration services)
+        ├── internal/auth       (tokens, login and session lifecycle)
         ├── internal/config
         └── internal/platform   (database, logger, metrics)
               └── internal/db   (sqlc-generated)
@@ -74,7 +74,8 @@ limited.
 
 ## Multi-tenancy
 
-One deployment serves many schools. The boundary is `schools.id`:
+This deployment serves SD Islam Bakti Asih. The data isolation boundary is
+`schools.id`:
 
 - `users` and `academic_years` carry `school_id`; every access token carries the
   same value in its `school_id` claim.
@@ -83,9 +84,6 @@ One deployment serves many schools. The boundary is `schools.id`:
   handler accepts a school from the body or query string.
 - Attendance queries join through the active academic year, so a class, session,
   or student from another school is indistinguishable from a missing row.
-- Registration inserts the school, admin user, staff row, and `admin` role in a
-  single statement. Duplicate NPSN or email fails the whole statement, leaving no
-  orphaned rows.
 
 A session belonging to another school returns `404`, because the scoped lookup
 finds nothing. Creating a session for a class outside the caller's school returns

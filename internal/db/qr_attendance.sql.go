@@ -312,7 +312,8 @@ func (q *Queries) RecordStaffCheckIn(ctx context.Context, arg RecordStaffCheckIn
 const recordStaffCheckOut = `-- name: RecordStaffCheckOut :one
 UPDATE staff_attendances
 SET pulang_session_id = $1,
-    jam_pulang = $2
+    jam_pulang = $2,
+    revision = revision + 1
 WHERE staff_id = $3
   AND tanggal = $4
   AND jam_masuk IS NOT NULL

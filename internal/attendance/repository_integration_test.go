@@ -177,8 +177,8 @@ func TestPostgresHistoricalRosterAndVerifiedMonth(t *testing.T) {
 		t.Helper()
 		var id int64
 		if err := pool.QueryRow(ctx, `
-			INSERT INTO students (nis, nama, jenis_kelamin) VALUES ($1, $2, 'L') RETURNING id`,
-			nis, name).Scan(&id); err != nil {
+			INSERT INTO students (school_id, nis, nama, jenis_kelamin) VALUES ($1, $2, $3, 'L') RETURNING id`,
+			schoolID, nis, name).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pool.Exec(ctx, `

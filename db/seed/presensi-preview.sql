@@ -22,8 +22,9 @@ ON CONFLICT (id) DO NOTHING;
 
 -- ---------------------------------------------------------------- 40 pupils in the demo class
 
-INSERT INTO students (nis, nisn, nama, jenis_kelamin, no_hp_ortu)
+INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu)
 SELECT
+    1,
     lpad((1000 + i)::text, 4, '0'),
     (7700000 + i)::text,
     (ARRAY[
@@ -44,7 +45,7 @@ SELECT
     CASE WHEN i % 2 = 0 THEN 'L' ELSE 'P' END,
     '0812000' || lpad(i::text, 4, '0')
 FROM generate_series(1, 40) AS i
-ON CONFLICT (nis) DO NOTHING;
+ON CONFLICT (school_id, nis) DO NOTHING;
 
 -- Enroll the 40 seeded pupils into both demo classes.
 INSERT INTO class_enrollments (class_id, student_id, tgl_masuk)
@@ -52,6 +53,7 @@ SELECT c.id, s.id, DATE '2026-07-01'
 FROM classes c
 CROSS JOIN students s
 WHERE c.id IN (1, 2)
+  AND s.school_id = 1
   AND s.nis BETWEEN '1001' AND '1040'
 ON CONFLICT DO NOTHING;
 
@@ -138,8 +140,9 @@ OVERRIDING SYSTEM VALUE VALUES
     (3, 3, 1, '1A', 1)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO students (nis, nisn, nama, jenis_kelamin, no_hp_ortu, is_active)
+INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu, is_active)
 SELECT
+    1,
     lpad((2000 + i)::text, 4, '0'),
     (8800000 + i)::text,
     'Alumni ' || i || ' Kelas 1A',
@@ -147,12 +150,12 @@ SELECT
     '0813000' || lpad(i::text, 4, '0'),
     FALSE
 FROM generate_series(1, 40) AS i
-ON CONFLICT (nis) DO NOTHING;
+ON CONFLICT (school_id, nis) DO NOTHING;
 
 INSERT INTO class_enrollments (class_id, student_id, status, tgl_masuk)
 SELECT 3, s.id, 'naik_kelas', DATE '2025-07-01'
 FROM students s
-WHERE s.nis BETWEEN '2001' AND '2040'
+WHERE s.school_id = 1 AND s.nis BETWEEN '2001' AND '2040'
 ON CONFLICT DO NOTHING;
 
 INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal, is_locked)
@@ -169,7 +172,7 @@ FROM attendance_sessions ses
 JOIN class_enrollments ce ON ce.class_id = ses.class_id
 JOIN students st ON st.id = ce.student_id
 WHERE ses.class_id = 3 AND ses.class_subject_id IS NULL
-  AND st.nis BETWEEN '2001' AND '2040' AND ce.tgl_masuk <= ses.tanggal
+  AND st.school_id = 1 AND st.nis BETWEEN '2001' AND '2040' AND ce.tgl_masuk <= ses.tanggal
 ON CONFLICT DO NOTHING;
 
 INSERT INTO student_attendances (session_id, student_id, status, keterangan)

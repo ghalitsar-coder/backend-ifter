@@ -34,7 +34,7 @@ func insertDisciplineFixture(t *testing.T, pool *pgxpool.Pool) disciplineFixture
 	year := insert(`INSERT INTO academic_years (school_id, nama, semester, tgl_mulai, tgl_selesai) VALUES ($1, '2026/2027', 'ganjil', '2026-07-01', '2026-12-31') RETURNING id`, school)
 	class := insert(`INSERT INTO classes (academic_year_id, nama_kelas, tingkat) VALUES ($1, '1A', 1) RETURNING id`, year)
 	otherClass := insert(`INSERT INTO classes (academic_year_id, nama_kelas, tingkat) VALUES ($1, '1B', 1) RETURNING id`, year)
-	student := insert(`INSERT INTO students (nama, jenis_kelamin) VALUES ('Fixture student', 'P') RETURNING id`)
+	student := insert(`INSERT INTO students (school_id, nama, jenis_kelamin) VALUES ($1, 'Fixture student', 'P') RETURNING id`, school)
 	insert(`INSERT INTO class_enrollments (class_id, student_id, tgl_masuk) VALUES ($1, $2, '2026-07-01') RETURNING id`, class, student)
 	user := insert(`INSERT INTO users (school_id, username, password_hash) VALUES ($1, $2, 'fixture') RETURNING id`, school, "discipline-"+npsn)
 	insert(`INSERT INTO staff (user_id, nama) VALUES ($1, 'Inspector fixture') RETURNING id`, user)

@@ -12,9 +12,12 @@ import (
 	"github.com/ghalitsar-coder/backend-ifter/internal/auth"
 	"github.com/ghalitsar-coder/backend-ifter/internal/config"
 	"github.com/ghalitsar-coder/backend-ifter/internal/discipline"
+	"github.com/ghalitsar-coder/backend-ifter/internal/dispensation"
+	"github.com/ghalitsar-coder/backend-ifter/internal/masterdata"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/metrics"
 	"github.com/ghalitsar-coder/backend-ifter/internal/qrattendance"
 	"github.com/ghalitsar-coder/backend-ifter/internal/recap"
+	"github.com/ghalitsar-coder/backend-ifter/internal/staffattendance"
 	"github.com/ghalitsar-coder/backend-ifter/internal/transport/http/middleware"
 	"github.com/ghalitsar-coder/backend-ifter/internal/transport/http/response"
 )
@@ -25,19 +28,23 @@ type Readiness interface {
 }
 
 type Deps struct {
-	Config       *config.Config
-	Logger       *slog.Logger
-	Metrics      *metrics.Metrics
-	Readiness    Readiness
-	Tokens       middleware.TokenParser
-	Sessions     *auth.SessionService
-	Auth         *auth.LoginService
-	Register     *auth.RegisterService
-	Attendance   *attendance.Service
-	Discipline   *discipline.Service
-	Recaps       *recap.Service
-	QRAttendance *qrattendance.Service
-	Version      string
+	Letters         *dispensation.Service
+	Audit           auditStore
+	Config          *config.Config
+	Logger          *slog.Logger
+	Metrics         *metrics.Metrics
+	Readiness       Readiness
+	Tokens          middleware.TokenParser
+	Sessions        *auth.SessionService
+	Auth            *auth.LoginService
+	Attendance      *attendance.Service
+	Discipline      *discipline.Service
+	Academic        *masterdata.AcademicService
+	People          *masterdata.PeopleService
+	Recaps          *recap.Service
+	QRAttendance    *qrattendance.Service
+	StaffAttendance *staffattendance.Service
+	Version         string
 }
 
 func New(d Deps) *gin.Engine {
@@ -93,14 +100,10 @@ func New(d Deps) *gin.Engine {
 		response.JSON(c, http.StatusOK, gin.H{"version": d.Version})
 	})
 
-	// Public inside /v1, so the body limit and rate limit still apply but
-	// authentication does not.
-	h := newAuthHandler(d.Auth, d.Register, d.Sessions, d.Logger)
+	// Login is public with body and rate limits.
+	h := newAuthHandler(d.Auth, d.Sessions, d.Logger)
 	if d.Auth != nil {
 		v1.POST("/auth/login", middleware.RateLimit(limit, window), h.Login)
-		if d.Register != nil {
-			v1.POST("/auth/register", middleware.RateLimit(limit, window), h.Register)
-		}
 	}
 
 	// Secured routes validate the access token and the current account state.
@@ -110,16 +113,34 @@ func New(d Deps) *gin.Engine {
 		middleware.ValidateSession(d.Sessions, d.Logger),
 		middleware.RateLimitAccount(limit, window),
 	}
+	if d.Audit != nil {
+		authentication = append(authentication, auditMutations(d.Audit, d.Logger))
+	}
 	if hasAuthentication {
 		secured := v1.Group("")
 		secured.Use(authentication...)
 
+		if d.Audit != nil {
+			secured.GET("/audit-log", middleware.RequireRoles("admin"), listAudit(d.Audit))
+		}
+		if d.Letters != nil {
+			mountLetters(secured, d.Letters)
+		}
 		secured.GET("/auth/session", h.Session)
 		secured.POST("/auth/logout", h.Logout)
 
+		if d.StaffAttendance != nil {
+			staffAttendanceHandler{service: d.StaffAttendance, log: d.Logger}.mount(secured)
+		}
+
+		if d.Academic != nil && d.People != nil {
+			master := &masterDataHandler{academic: d.Academic, people: d.People, log: d.Logger}
+			master.mount(secured)
+		}
+
 		if d.Attendance != nil {
 			attendanceHandler := newAttendanceHandler(d.Attendance, d.Logger)
-			write := middleware.RequireRoles("guru", "tu", "admin")
+			write := middleware.RequireRoles("guru")
 			secured.GET("/classes", attendanceHandler.ListClasses)
 			secured.POST("/attendance-sessions", write, attendanceHandler.CreateSession)
 			secured.GET("/attendance-sessions/:id", attendanceHandler.GetSession)

@@ -82,6 +82,13 @@ func (r *PostgresRepository) CreateSession(ctx context.Context, classID, recorde
 		result, err = queries.CreateAttendanceSession(ctx, db.CreateAttendanceSessionParams{
 			ClassID: classID, ClassSubjectID: classSubjectID, RecordedBy: recordedBy, Tanggal: tanggal,
 		})
+		if err != nil {
+			return err
+		}
+		populated, err := queries.AttendanceRosterPopulated(ctx, result.ID)
+		if err == nil && !populated {
+			return ErrEmptyRoster
+		}
 		return err
 	})
 	if err != nil {

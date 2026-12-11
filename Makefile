@@ -7,7 +7,7 @@ DATABASE_URL ?= postgres://app:app@localhost:5432/app?sslmode=disable
 # Keep Git metadata and archived checkouts out of formatting.
 find_go_sources = find . -name .git -prune -o -type f -name '*.go' -exec
 
-.PHONY: help run dev build test test-integration fmt fmt-check vet lint tidy check tools db-up db-down migrate-up migrate-down migrate-create sqlc token
+.PHONY: test-restore seed-demo help run dev build test test-integration fmt fmt-check vet lint tidy check tools db-up db-down migrate-up migrate-down migrate-create sqlc token
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-18s %s\n", $$1, $$2}'
@@ -15,17 +15,19 @@ help: ## List available targets
 run: ## Run the API locally, loading .env when present
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; go run ./cmd/api
 
-dev: ## One command: start Postgres, migrate, seed demo data, run the API
+dev: ## One command: start Postgres, migrate, run the API
 	docker compose up -d postgres
 	@printf 'waiting for postgres'; \
 	until docker compose exec -T postgres pg_isready -U app -d app >/dev/null 2>&1; do \
 		printf '.'; sleep 1; \
 	done; echo ' ready'
 	migrate -path db/migrations -database "$(DATABASE_URL)" up
+	@echo 'API on http://localhost:8080'
+	@$(MAKE) --no-print-directory run
+
+seed-demo: ## Load sample data for local testing
 	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d app < db/seed/demo.sql >/dev/null
 	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d app < db/seed/demo-roles.sql >/dev/null
-	@echo 'API on http://localhost:8080 (guru1/guru123, tu1, kepsek1, kesiswaan1)'
-	@$(MAKE) --no-print-directory run
 
 build: ## Build the API binary into bin/
 	go build -trimpath -ldflags "-s -w -X $(MODULE)/internal/app.Version=$(VERSION)" -o bin/$(APP_NAME) ./cmd/api
@@ -80,3 +82,6 @@ sqlc: ## Regenerate the typed data layer
 
 token: ## Mint a dev token: make token LOGIN=guru1
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; go run ./cmd/token -username "$(or $(LOGIN),guru1)"
+
+test-restore: ## Restore a snapshot into a temporary database and compare its data
+	docker compose exec -T postgres sh -s < scripts/restore-drill.sh

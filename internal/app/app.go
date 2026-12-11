@@ -8,14 +8,18 @@ import (
 	"net/http"
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/attendance"
+	"github.com/ghalitsar-coder/backend-ifter/internal/audit"
 	"github.com/ghalitsar-coder/backend-ifter/internal/auth"
 	"github.com/ghalitsar-coder/backend-ifter/internal/config"
 	"github.com/ghalitsar-coder/backend-ifter/internal/discipline"
+	"github.com/ghalitsar-coder/backend-ifter/internal/dispensation"
+	"github.com/ghalitsar-coder/backend-ifter/internal/masterdata"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/logger"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/metrics"
 	"github.com/ghalitsar-coder/backend-ifter/internal/qrattendance"
 	"github.com/ghalitsar-coder/backend-ifter/internal/recap"
+	"github.com/ghalitsar-coder/backend-ifter/internal/staffattendance"
 	httptransport "github.com/ghalitsar-coder/backend-ifter/internal/transport/http"
 )
 
@@ -51,22 +55,25 @@ func Run(ctx context.Context) error {
 	tokens := auth.NewTokenService(cfg.Auth)
 	authRepo := auth.NewPostgresRepository(pool)
 	loginService := auth.NewLoginService(authRepo, tokens)
-	registerService := auth.NewRegisterService(authRepo, tokens)
 
 	handler := httptransport.New(httptransport.Deps{
-		Config:       cfg,
-		Logger:       log,
-		Metrics:      m,
-		Readiness:    pool,
-		Tokens:       tokens,
-		Sessions:     auth.NewSessionService(authRepo),
-		Auth:         loginService,
-		Register:     registerService,
-		Attendance:   attendanceService,
-		Discipline:   disciplineService,
-		Recaps:       recapService,
-		QRAttendance: qrAttendanceService,
-		Version:      Version,
+		Letters:         dispensation.NewService(dispensation.NewPostgresRepository(pool)),
+		Config:          cfg,
+		Logger:          log,
+		Metrics:         m,
+		Readiness:       pool,
+		Audit:           audit.NewRepository(pool),
+		Tokens:          tokens,
+		Sessions:        auth.NewSessionService(authRepo),
+		Auth:            loginService,
+		Attendance:      attendanceService,
+		Discipline:      disciplineService,
+		Academic:        masterdata.NewAcademicService(masterdata.NewAcademicRepository(pool)),
+		People:          masterdata.NewPeopleService(masterdata.NewPeoplePostgresRepository(pool)),
+		Recaps:          recapService,
+		QRAttendance:    qrAttendanceService,
+		StaffAttendance: staffattendance.NewService(staffattendance.NewPostgresRepository(pool)),
+		Version:         Version,
 	})
 
 	server := &http.Server{

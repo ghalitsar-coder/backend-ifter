@@ -125,6 +125,13 @@ func (h *attendanceHandler) ListClasses(c *gin.Context) {
 		return
 	}
 
+	if c.Query("scope") == "assigned" {
+		if !actor.Teacher {
+			h.writeError(c, attendance.ErrForbidden)
+			return
+		}
+		actor.Manage, actor.ReadSchool, actor.ClassDirectory = false, false, false
+	}
 	classes, err := h.service.ListClasses(c.Request.Context(), actor)
 	if err != nil {
 		h.writeError(c, err)
@@ -179,6 +186,8 @@ func (h *attendanceHandler) writeError(c *gin.Context, err error) {
 		response.Error(c, http.StatusConflict, "recap_locked", "the verified monthly recap locks attendance for this class")
 	case errors.Is(err, attendance.ErrConflict):
 		response.Error(c, http.StatusConflict, "attendance_conflict", "attendance changed since the displayed revision")
+	case errors.Is(err, attendance.ErrEmptyRoster):
+		response.Error(c, http.StatusUnprocessableEntity, "empty_attendance_roster", err.Error())
 	case errors.Is(err, attendance.ErrIncomplete):
 		response.Error(c, http.StatusConflict, "incomplete_attendance", "every student in a nonempty roster must be recorded before locking")
 	case errors.Is(err, attendance.ErrInvalidClass):

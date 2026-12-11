@@ -12,6 +12,7 @@ var (
 	ErrLocked             = errors.New("attendance session is locked")
 	ErrRecapLocked        = errors.New("verified monthly recap locks attendance for this class")
 	ErrConflict           = errors.New("attendance was changed by another request")
+	ErrEmptyRoster        = errors.New("class has no enrolled students on this date")
 	ErrIncomplete         = errors.New("every student in a nonempty roster must be recorded before locking")
 	ErrInvalidClass       = errors.New("invalid class id")
 	ErrInvalidSubject     = errors.New("invalid class subject id")

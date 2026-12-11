@@ -114,30 +114,35 @@ func TestCreateSessionEnforcesTeacherOwnership(t *testing.T) {
 	}
 }
 
-func TestCreateSessionManageBypassesOwnership(t *testing.T) {
-	var gotStaffID int64
-	svc := NewService(&fakeRepository{
-		staffFn: func(context.Context, int64) (int64, error) { return 5, nil },
-		classFn: func(context.Context, int64, int64) (bool, error) { return true, nil },
-		canFn: func(context.Context, int64, int64, int64, *int64) (bool, error) {
-			t.Fatal("CanRecord must not be called for manage roles")
-			return false, nil
-		},
-		createFn: func(_ context.Context, classID, recordedBy int64, subjectID *int64, tanggal time.Time) (Session, error) {
-			gotStaffID = recordedBy
-			return Session{ID: 1, ClassID: classID, RecordedBy: recordedBy, Tanggal: Date(tanggal)}, nil
-		},
-	})
-
-	created, err := svc.CreateSession(context.Background(), Actor{UserID: 1, SchoolID: 1, Manage: true}, CreateSessionInput{ClassID: 2, Tanggal: "2026-10-24"})
-	if err != nil {
-		t.Fatalf("CreateSession() error = %v", err)
+func TestAttendanceWritesRequireTeacherAssignmentEvenWithSchoolReadAccess(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeRepository{
+		staffFn:  func(context.Context, int64) (int64, error) { return 5, nil },
+		classFn:  func(context.Context, int64, int64) (bool, error) { return true, nil },
+		canFn:    func(context.Context, int64, int64, int64, *int64) (bool, error) { return false, nil },
+		getFn:    func(context.Context, int64, int64) (Session, error) { return Session{ID: 1, ClassID: 2}, nil },
+		listFn:   func(context.Context, int64, int64) ([]Attendance, error) { return []Attendance{}, nil },
+		createFn: func(context.Context, int64, int64, *int64, time.Time) (Session, error) { return Session{}, nil },
+		recordFn: func(context.Context, int64, []AttendanceInput) error { return nil },
+		lockFn:   func(context.Context, int64) (Session, error) { return Session{}, nil },
 	}
-	if gotStaffID != 5 || created.ClassID != 2 {
-		t.Errorf("recorded_by/class_id = %d/%d, want 5/2", gotStaffID, created.ClassID)
-	}
-	if created.Tanggal.Time().Format(dateLayout) != "2026-10-24" {
-		t.Errorf("tanggal = %v, want 2026-10-24", created.Tanggal)
+	svc := NewService(repo)
+	for _, teacher := range []bool{false, true} {
+		actor := Actor{UserID: 1, SchoolID: 1, Manage: true, Teacher: teacher}
+		if _, err := svc.GetSession(ctx, actor, 1); err != nil {
+			t.Errorf("school-wide detail read for Teacher=%t: %v", teacher, err)
+		}
+		if _, err := svc.CreateSession(ctx, actor, CreateSessionInput{ClassID: 2, Tanggal: "2026-10-24"}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("create for Teacher=%t error = %v, want forbidden", teacher, err)
+		}
+		if _, err := svc.Record(ctx, actor, RecordInput{SessionID: 1, Attendances: []AttendanceInput{
+			{StudentID: 1, Status: "hadir", Revision: ptr(int64(0))},
+		}}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("record for Teacher=%t error = %v, want forbidden", teacher, err)
+		}
+		if _, err := svc.Lock(ctx, actor, 1); !errors.Is(err, ErrForbidden) {
+			t.Errorf("lock for Teacher=%t error = %v, want forbidden", teacher, err)
+		}
 	}
 }
 

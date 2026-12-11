@@ -94,7 +94,8 @@ RETURNING id, staff_id, tanggal, jam_masuk, jam_pulang, status;
 -- name: RecordStaffCheckOut :one
 UPDATE staff_attendances
 SET pulang_session_id = sqlc.arg(session_id),
-    jam_pulang = sqlc.arg(scanned_at)
+    jam_pulang = sqlc.arg(scanned_at),
+    revision = revision + 1
 WHERE staff_id = sqlc.arg(staff_id)
   AND tanggal = sqlc.arg(tanggal)
   AND jam_masuk IS NOT NULL

@@ -14,13 +14,12 @@ import (
 
 type authHandler struct {
 	service  *auth.LoginService
-	register *auth.RegisterService
 	sessions *auth.SessionService
 	log      *slog.Logger
 }
 
-func newAuthHandler(service *auth.LoginService, register *auth.RegisterService, sessions *auth.SessionService, log *slog.Logger) *authHandler {
-	return &authHandler{service: service, register: register, sessions: sessions, log: log}
+func newAuthHandler(service *auth.LoginService, sessions *auth.SessionService, log *slog.Logger) *authHandler {
+	return &authHandler{service: service, sessions: sessions, log: log}
 }
 
 func (h *authHandler) Session(c *gin.Context) {
@@ -57,49 +56,6 @@ func (h *authHandler) Login(c *gin.Context) {
 		return
 	}
 	response.JSON(c, http.StatusOK, result)
-}
-
-type registerRequest struct {
-	SchoolName string `json:"school_name" binding:"required"`
-	NPSN       string `json:"npsn" binding:"required"`
-	Jenjang    string `json:"jenjang" binding:"required"`
-	AdminName  string `json:"admin_name" binding:"required"`
-	Email      string `json:"email" binding:"required"`
-	Phone      string `json:"phone" binding:"required"`
-	Password   string `json:"password" binding:"required"`
-}
-
-func (h *authHandler) Register(c *gin.Context) {
-	var req registerRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusUnprocessableEntity, "invalid_request", "all registration fields are required")
-		return
-	}
-
-	result, err := h.register.Register(c.Request.Context(), auth.RegisterInput{
-		SchoolName: req.SchoolName,
-		NPSN:       req.NPSN,
-		Jenjang:    req.Jenjang,
-		AdminName:  req.AdminName,
-		Email:      req.Email,
-		Phone:      req.Phone,
-		Password:   req.Password,
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, auth.ErrInvalidRegistration):
-			response.Error(c, http.StatusUnprocessableEntity, "invalid_registration", "registration data is invalid")
-		case errors.Is(err, auth.ErrEmailTaken):
-			response.Error(c, http.StatusConflict, "email_taken", "email is already registered")
-		case errors.Is(err, auth.ErrNPSNTaken):
-			response.Error(c, http.StatusConflict, "npsn_taken", "npsn is already registered")
-		default:
-			h.log.Error("register_request_failed", "request_id", response.RequestID(c), "error", err)
-			response.Error(c, http.StatusInternalServerError, "internal_error", "internal server error")
-		}
-		return
-	}
-	response.JSON(c, http.StatusCreated, result)
 }
 
 func (h *authHandler) writeError(c *gin.Context, err error) {

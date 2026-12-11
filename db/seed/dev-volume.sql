@@ -18,7 +18,7 @@ INSERT INTO academic_years (school_id, nama, semester, tgl_mulai, tgl_selesai, i
 SELECT id, '2026/2027', 'ganjil', DATE '2026-07-01', DATE '2026-12-31', TRUE
 FROM schools
 WHERE npsn = '00000003'
-ON CONFLICT (school_id, nama, semester) DO NOTHING;
+ON CONFLICT (school_id, nama, semester) WHERE NOT is_demo DO NOTHING;
 
 INSERT INTO users (school_id, username, password_hash)
 SELECT s.id, v.username, '$2a$10$90sFxvRpAdKLNBpBGzGVB.Oit7/VRY/ooWrKiL2OlwrBxpCPvb0y2'
@@ -63,14 +63,17 @@ CROSS JOIN (VALUES
 WHERE s.npsn = '00000003' AND ay.nama = '2026/2027' AND ay.semester = 'ganjil'
 ON CONFLICT (academic_year_id, nama_kelas) DO NOTHING;
 
-INSERT INTO students (nis, nisn, nama, jenis_kelamin, no_hp_ortu)
-SELECT (3000 + i)::text,
+INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu)
+SELECT s.id,
+       (3000 + i)::text,
        (4000000 + i)::text,
        'Siswa Volume ' || i,
        CASE WHEN i % 2 = 0 THEN 'L' ELSE 'P' END,
        '0812000' || lpad(i::text, 4, '0')
 FROM generate_series(1, 180) AS i
-ON CONFLICT (nis) DO NOTHING;
+CROSS JOIN schools s
+WHERE s.npsn = '00000003'
+ON CONFLICT (school_id, nis) DO NOTHING;
 
 -- 30 students per class, ordered so the mapping is stable across runs.
 WITH kelas AS (
@@ -82,7 +85,8 @@ WITH kelas AS (
 ), siswa AS (
     SELECT st.id, row_number() OVER (ORDER BY st.nis) AS rn
     FROM students st
-    WHERE st.nis BETWEEN '3001' AND '3180'
+    JOIN schools s ON s.id = st.school_id
+    WHERE s.npsn = '00000003' AND st.nis BETWEEN '3001' AND '3180'
 )
 INSERT INTO class_enrollments (class_id, student_id, tgl_masuk)
 SELECT kelas.id, siswa.id, DATE '2026-07-01'
@@ -97,14 +101,14 @@ INSERT INTO subjects (kode, nama) VALUES
     ('IPS', 'Ilmu Pengetahuan Sosial'),
     ('ENG', 'Bahasa Inggris'),
     ('PJOK', 'Pendidikan Jasmani')
-ON CONFLICT (kode) DO NOTHING;
+ON CONFLICT DO NOTHING;
 
 INSERT INTO class_subjects (class_id, subject_id, teacher_id)
 SELECT c.id, sub.id, g.id
 FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 JOIN schools s ON s.id = ay.school_id
-JOIN subjects sub ON sub.kode IN ('MTK', 'BIN')
+JOIN subjects sub ON sub.kode IN ('MTK', 'BIN') AND sub.school_id IS NULL
 JOIN staff g ON g.nip = '9090002'
 WHERE s.npsn = '00000003' AND c.nama_kelas = '7A'
 ON CONFLICT (class_id, subject_id) DO NOTHING;

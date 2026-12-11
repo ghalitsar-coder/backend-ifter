@@ -33,9 +33,12 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 }
 
 func (r *PostgresRepository) GenerateStudentRecaps(ctx context.Context, schoolID int64, month, year int16) error {
-	_, err := r.queries.GenerateStudentAttendanceRecaps(ctx, db.GenerateStudentAttendanceRecapsParams{
+	ready, err := r.queries.GenerateStudentAttendanceRecaps(ctx, db.GenerateStudentAttendanceRecapsParams{
 		Bulan: month, Tahun: year, SchoolID: schoolID,
 	})
+	if err == nil && !ready {
+		return ErrNoAttendance
+	}
 	return err
 }
 

@@ -36,10 +36,10 @@ INSERT INTO class_subjects (id, class_id, subject_id, teacher_id) OVERRIDING SYS
     (1, 1, 1, 1)
 ON CONFLICT (id) DO NOTHING;
 
-INSERT INTO students (id, nis, nama, jenis_kelamin) OVERRIDING SYSTEM VALUE VALUES
-    (1, '0001', 'Aisyah Putri',  'P'),
-    (2, '0002', 'Budi Santoso',  'L'),
-    (3, '0003', 'Citra Lestari', 'P')
+INSERT INTO students (id, school_id, nis, nama, jenis_kelamin) OVERRIDING SYSTEM VALUE VALUES
+    (1, 1, '0001', 'Aisyah Putri',  'P'),
+    (2, 1, '0002', 'Budi Santoso',  'L'),
+    (3, 1, '0003', 'Citra Lestari', 'P')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO class_enrollments (id, class_id, student_id, tgl_masuk) OVERRIDING SYSTEM VALUE VALUES

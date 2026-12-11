@@ -10,6 +10,17 @@ import (
 	"time"
 )
 
+const attendanceRosterPopulated = `-- name: AttendanceRosterPopulated :one
+SELECT EXISTS (SELECT 1 FROM attendance_session_roster WHERE session_id = $1)
+`
+
+func (q *Queries) AttendanceRosterPopulated(ctx context.Context, sessionID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, attendanceRosterPopulated, sessionID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const attendanceSessionReadyToLock = `-- name: AttendanceSessionReadyToLock :one
 SELECT EXISTS (
     SELECT 1 FROM attendance_session_roster r WHERE r.session_id = $1
@@ -253,7 +264,7 @@ SELECT s.id, s.class_id, s.class_subject_id, s.recorded_by, s.tanggal, s.is_lock
 FROM attendance_sessions s
 JOIN classes c ON c.id = s.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE s.id = $1 AND ay.school_id = $2
+WHERE s.id = $1 AND ay.school_id = $2 AND NOT ay.is_demo
 `
 
 type GetAttendanceSessionParams struct {
@@ -337,7 +348,7 @@ SELECT c.id, c.nama_kelas, c.tingkat, s.nama AS wali_kelas
 FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 LEFT JOIN staff s ON s.id = c.wali_kelas_id
-WHERE ay.is_active AND c.is_active AND ay.school_id = $1
+WHERE ay.is_active AND NOT ay.is_demo AND c.is_active AND ay.school_id = $1
   AND (
       $2::bigint IS NULL OR c.wali_kelas_id = $2
       OR EXISTS (
@@ -446,6 +457,7 @@ const lockAttendanceClass = `-- name: LockAttendanceClass :one
 SELECT c.id FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 WHERE c.id = $1 AND ay.school_id = $2
+  AND c.is_active AND ay.is_active AND NOT ay.is_demo
 FOR NO KEY UPDATE OF c FOR SHARE OF ay
 `
 

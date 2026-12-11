@@ -106,64 +106,6 @@ func (q *Queries) FindUserForLogin(ctx context.Context, username string) (FindUs
 	return i, err
 }
 
-const registerSchoolAdmin = `-- name: RegisterSchoolAdmin :one
-WITH new_school AS (
-    INSERT INTO schools (npsn, nama, jenjang)
-    -- Fail the whole statement when the admin role is absent, so the token can
-    -- never claim a role the user was not granted.
-    SELECT $1, $2, $3
-    WHERE EXISTS (SELECT 1 FROM roles WHERE kode = 'admin')
-    RETURNING id
-), new_user AS (
-    INSERT INTO users (school_id, username, password_hash)
-    SELECT new_school.id, $4, $5
-    FROM new_school
-    RETURNING id, school_id, username
-), new_staff AS (
-    INSERT INTO staff (user_id, nama, no_hp, jabatan)
-    SELECT new_user.id, $6, $7, 'Administrator'
-    FROM new_user
-), new_role AS (
-    INSERT INTO user_roles (user_id, role_id)
-    SELECT new_user.id, r.id
-    FROM new_user
-    JOIN roles r ON r.kode = 'admin'
-)
-SELECT id, school_id, username FROM new_user
-`
-
-type RegisterSchoolAdminParams struct {
-	Npsn         string  `json:"npsn"`
-	SchoolName   string  `json:"school_name"`
-	Jenjang      string  `json:"jenjang"`
-	Username     string  `json:"username"`
-	PasswordHash string  `json:"password_hash"`
-	Nama         string  `json:"nama"`
-	NoHp         *string `json:"no_hp"`
-}
-
-type RegisterSchoolAdminRow struct {
-	ID       int64  `json:"id"`
-	SchoolID int64  `json:"school_id"`
-	Username string `json:"username"`
-}
-
-// One statement so a failed insert anywhere leaves no half-registered school.
-func (q *Queries) RegisterSchoolAdmin(ctx context.Context, arg RegisterSchoolAdminParams) (RegisterSchoolAdminRow, error) {
-	row := q.db.QueryRow(ctx, registerSchoolAdmin,
-		arg.Npsn,
-		arg.SchoolName,
-		arg.Jenjang,
-		arg.Username,
-		arg.PasswordHash,
-		arg.Nama,
-		arg.NoHp,
-	)
-	var i RegisterSchoolAdminRow
-	err := row.Scan(&i.ID, &i.SchoolID, &i.Username)
-	return i, err
-}
-
 const resetUserPassword = `-- name: ResetUserPassword :one
 UPDATE users u
 SET password_hash = $1

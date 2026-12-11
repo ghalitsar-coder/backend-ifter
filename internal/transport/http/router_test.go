@@ -160,13 +160,40 @@ func (classesRepository) StaffIDByUserID(context.Context, int64, int64) (int64, 
 	return 1, nil
 }
 
-type fakeRegisterRepository struct {
-	created auth.RegisterResult
-	err     error
+func (classesRepository) GetSession(context.Context, int64, int64) (attendance.Session, error) {
+	return attendance.Session{ID: 1, ClassID: 1}, nil
 }
 
-func (f fakeRegisterRepository) RegisterSchoolAdmin(context.Context, auth.RegisterInput, string, string) (auth.RegisterResult, error) {
-	return f.created, f.err
+func (classesRepository) ListAttendances(context.Context, int64, int64) ([]attendance.Attendance, error) {
+	return []attendance.Attendance{}, nil
+}
+
+func TestStudentAttendanceWriteRoutesRequireGuru(t *testing.T) {
+	deps := testAuthDeps(t)
+	router := New(deps)
+	for _, role := range []string{"tu", "admin"} {
+		t.Run(role, func(t *testing.T) {
+			token, err := deps.Tokens.(*auth.TokenService).Issue("1", []string{role}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, endpoint := range []struct {
+				method, path, body string
+				status             int
+			}{
+				{http.MethodGet, "/v1/attendance-sessions/1", "", http.StatusOK},
+				{http.MethodPost, "/v1/attendance-sessions", `{}`, http.StatusForbidden},
+				{http.MethodPut, "/v1/attendance-sessions/1/attendances", `{}`, http.StatusForbidden},
+				{http.MethodPost, "/v1/attendance-sessions/invalid/lock", "", http.StatusForbidden},
+			} {
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, jsonRequest(endpoint.method, endpoint.path, endpoint.body, "Bearer "+token))
+				if rec.Code != endpoint.status {
+					t.Errorf("%s %s = %d, want %d: %s", endpoint.method, endpoint.path, rec.Code, endpoint.status, rec.Body)
+				}
+			}
+		})
+	}
 }
 
 func testAuthDeps(t *testing.T) Deps {
@@ -204,9 +231,6 @@ func testAuthDeps(t *testing.T) Deps {
 		tokens,
 	)
 	deps.Attendance = attendance.NewService(classesRepository{})
-	deps.Register = auth.NewRegisterService(fakeRegisterRepository{
-		created: auth.RegisterResult{UserID: 7, SchoolID: 2, Username: "admin@sekolah.sch.id"},
-	}, tokens)
 	return deps
 }
 
@@ -787,40 +811,35 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 	}
 }
 
-func TestRouterRegisterCreatesSchoolAndReturnsAdminToken(t *testing.T) {
-	router := New(testAuthDeps(t))
-
-	body := `{"school_name":"SMP Negeri 1","npsn":"12345678","jenjang":"smp","admin_name":"Budi","email":"Admin@Sekolah.sch.id","phone":"081234567890","password":"rahasia123"}`
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/auth/register", body, ""))
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("register status = %d, want %d: %s", rec.Code, http.StatusCreated, rec.Body.String())
+func TestRouterRejectsRetiredSchoolRegistration(t *testing.T) {
+	deps := testAuthDeps(t)
+	adminToken, err := deps.Tokens.(*auth.TokenService).Issue("1", []string{"admin"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := New(deps)
+	adminAuthorization := "Bearer " + adminToken
+	admin := httptest.NewRecorder()
+	router.ServeHTTP(admin, jsonRequest(http.MethodGet, "/v1/admin/ping", "", adminAuthorization))
+	if admin.Code != http.StatusOK {
+		t.Fatalf("admin route status = %d, want 200: %s", admin.Code, admin.Body)
 	}
 
-	var result struct {
-		Data struct {
-			Token    string   `json:"token"`
-			Username string   `json:"username"`
-			Nama     string   `json:"nama"`
-			Roles    []string `json:"roles"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
-		t.Fatalf("decode register body: %v", err)
-	}
-	if result.Data.Token == "" || result.Data.Username != "admin@sekolah.sch.id" ||
-		result.Data.Nama != "Budi" || len(result.Data.Roles) != 1 || result.Data.Roles[0] != "admin" {
-		t.Fatalf("register data = %+v, want an admin token for the normalized email", result.Data)
-	}
-}
-
-func TestRouterRegisterRejectsInvalidPayload(t *testing.T) {
-	router := New(testAuthDeps(t))
-
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/auth/register", `{"school_name":"SMP Negeri 1"}`, ""))
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusUnprocessableEntity, rec.Body.String())
+	body := `{"school_name":"SD Baru","npsn":"20501234","jenjang":"SD","admin_name":"Admin Uji","email":"baru@sekolah.test","phone":"081234567890","password":"only-a-test-password"}`
+	for _, authorization := range []string{"", adminAuthorization, adminAuthorization} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/auth/register", body, authorization))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("retired registration status = %d, want 404", rec.Code)
+		}
+		var envelope struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil || envelope.Error.Code != "not_found" {
+			t.Fatalf("expected not_found envelope, got %s (%v)", rec.Body, err)
+		}
 	}
 }
 

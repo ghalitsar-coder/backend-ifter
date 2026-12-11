@@ -30,7 +30,7 @@ func (s *Service) CreateSession(ctx context.Context, actor Actor, in CreateSessi
 	if err != nil {
 		return Session{}, err
 	}
-	if !actor.Manage && !actor.Teacher {
+	if !actor.Teacher {
 		return Session{}, ErrForbidden
 	}
 
@@ -38,22 +38,12 @@ func (s *Service) CreateSession(ctx context.Context, actor Actor, in CreateSessi
 	if err != nil {
 		return Session{}, err
 	}
-	if actor.Manage {
-		allowed, err := s.repo.ClassInSchool(ctx, in.ClassID, actor.SchoolID)
-		if err != nil {
-			return Session{}, fmt.Errorf("check class school: %w", err)
-		}
-		if !allowed {
-			return Session{}, ErrForbidden
-		}
-	} else {
-		allowed, err := s.repo.CanRecord(ctx, staffID, in.ClassID, actor.SchoolID, in.ClassSubjectID)
-		if err != nil {
-			return Session{}, fmt.Errorf("check class ownership: %w", err)
-		}
-		if !allowed {
-			return Session{}, ErrForbidden
-		}
+	allowed, err := s.repo.CanRecord(ctx, staffID, in.ClassID, actor.SchoolID, in.ClassSubjectID)
+	if err != nil {
+		return Session{}, fmt.Errorf("check class ownership: %w", err)
+	}
+	if !allowed {
+		return Session{}, ErrForbidden
 	}
 
 	created, err := s.repo.CreateSession(ctx, in.ClassID, staffID, actor.SchoolID, in.ClassSubjectID, tanggal.Time())
@@ -74,7 +64,7 @@ func (s *Service) GetSession(ctx context.Context, actor Actor, id int64) (Sessio
 	if err != nil {
 		return SessionDetail{}, err
 	}
-	if !actor.ReadSchool {
+	if !actor.ReadSchool && !actor.Manage {
 		if err := s.authorize(ctx, actor, session); err != nil {
 			return SessionDetail{}, err
 		}
@@ -176,9 +166,6 @@ func (s *Service) staffID(ctx context.Context, actor Actor) (int64, error) {
 }
 
 func (s *Service) authorize(ctx context.Context, actor Actor, session Session) error {
-	if actor.Manage {
-		return nil
-	}
 	if !actor.Teacher {
 		return ErrForbidden
 	}

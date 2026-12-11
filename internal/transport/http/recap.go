@@ -231,6 +231,8 @@ func (h *recapHandler) writeError(c *gin.Context, err error) {
 		response.Error(c, http.StatusNotFound, "not_found", "student attendance recap not found")
 	case errors.Is(err, recap.ErrLocked):
 		response.Error(c, http.StatusConflict, "locked", "student attendance recap is already locked")
+	case errors.Is(err, recap.ErrNoAttendance):
+		response.Error(c, http.StatusConflict, "student_recap_empty", "no finalized student attendance in this period")
 	case errors.Is(err, recap.ErrStale):
 		response.Error(c, http.StatusConflict, "recap_stale", "review the current source and verify a completed period with finalized attendance")
 	default:

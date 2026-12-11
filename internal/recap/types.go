@@ -12,6 +12,7 @@ var (
 	ErrInvalidRevision = errors.New("a reviewed recap revision is required")
 	ErrNotFound        = errors.New("student attendance recap not found")
 	ErrLocked          = errors.New("student attendance recap is already locked")
+	ErrNoAttendance    = errors.New("no finalized student attendance in this period")
 	ErrStale           = errors.New("attendance changed since review or no eligible days remain")
 )
 

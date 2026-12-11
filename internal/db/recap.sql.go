@@ -89,15 +89,20 @@ func (q *Queries) GenerateStaffAttendanceRecaps(ctx context.Context, arg Generat
 	return result.RowsAffected(), nil
 }
 
-const generateStudentAttendanceRecaps = `-- name: GenerateStudentAttendanceRecaps :execrows
+const generateStudentAttendanceRecaps = `-- name: GenerateStudentAttendanceRecaps :one
+WITH source AS (
+    SELECT totals.school_id, totals.class_id, totals.student_id, totals.bulan, totals.tahun, totals.total_dijadwalkan, totals.total_belum_tercatat, totals.total_hadir, totals.total_sakit, totals.total_izin, totals.total_alpa, totals.persentase_hadir, totals.source_revision FROM student_recap_source_totals totals
+    WHERE totals.school_id = $1 AND totals.bulan = $2 AND totals.tahun = $3
+), ready AS (
+    SELECT EXISTS (SELECT 1 FROM source WHERE total_dijadwalkan > total_belum_tercatat) AS available
+), generated AS (
 INSERT INTO student_attendance_recaps (
     student_id, class_id, bulan, tahun, total_hadir, total_sakit, total_izin, total_alpa,
     total_dijadwalkan, total_belum_tercatat, persentase_hadir, source_revision
 )
 SELECT l.student_id, l.class_id, l.bulan, l.tahun, l.total_hadir, l.total_sakit, l.total_izin, l.total_alpa,
        l.total_dijadwalkan, l.total_belum_tercatat, l.persentase_hadir, l.source_revision
-FROM student_recap_source_totals l
-WHERE l.school_id = $1 AND l.bulan = $2 AND l.tahun = $3
+FROM source l WHERE (SELECT available FROM ready)
 ON CONFLICT (student_id, class_id, bulan, tahun)
 DO UPDATE SET
     total_hadir = EXCLUDED.total_hadir,
@@ -109,6 +114,7 @@ DO UPDATE SET
     persentase_hadir = EXCLUDED.persentase_hadir,
     source_revision = EXCLUDED.source_revision
 WHERE student_attendance_recaps.status_kunci = 'draft'
+) SELECT available FROM ready
 `
 
 type GenerateStudentAttendanceRecapsParams struct {
@@ -117,12 +123,11 @@ type GenerateStudentAttendanceRecapsParams struct {
 	Tahun    int16 `json:"tahun"`
 }
 
-func (q *Queries) GenerateStudentAttendanceRecaps(ctx context.Context, arg GenerateStudentAttendanceRecapsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, generateStudentAttendanceRecaps, arg.SchoolID, arg.Bulan, arg.Tahun)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) GenerateStudentAttendanceRecaps(ctx context.Context, arg GenerateStudentAttendanceRecapsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, generateStudentAttendanceRecaps, arg.SchoolID, arg.Bulan, arg.Tahun)
+	var available bool
+	err := row.Scan(&available)
+	return available, err
 }
 
 const listStaffAttendanceRecaps = `-- name: ListStaffAttendanceRecaps :many
@@ -212,7 +217,7 @@ FROM student_attendance_recaps r
 JOIN students st ON st.id = r.student_id
 JOIN classes c ON c.id = r.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE ay.school_id = $1 AND r.bulan = $2 AND r.tahun = $3
+WHERE NOT ay.is_demo AND ay.school_id = $1 AND r.bulan = $2 AND r.tahun = $3
 ORDER BY c.tingkat, c.nama_kelas, st.nama, st.id
 `
 
@@ -291,7 +296,7 @@ WITH live AS (
     FROM student_attendance_recaps r
     JOIN classes c ON c.id = r.class_id
     JOIN academic_years ay ON ay.id = c.academic_year_id
-    WHERE ay.school_id = $3
+    WHERE NOT ay.is_demo AND ay.school_id = $3
       AND r.bulan = $1 AND r.tahun = $2 AND r.status_kunci = 'dikunci'
 ), recap_keys AS (
     SELECT l.student_id, l.class_id FROM live l
@@ -319,7 +324,7 @@ LEFT JOIN live l ON l.student_id = k.student_id AND l.class_id = k.class_id
 LEFT JOIN student_attendance_recaps r
     ON r.student_id = k.student_id AND r.class_id = k.class_id
    AND r.bulan = $1 AND r.tahun = $2
-WHERE ay.school_id = $3
+WHERE NOT ay.is_demo AND ay.school_id = $3
   AND ($4::bigint IS NULL OR EXISTS (
       SELECT 1 FROM staff teacher
       JOIN users u ON u.id = teacher.user_id AND u.school_id = ay.school_id
@@ -418,7 +423,7 @@ JOIN classes c ON c.id = s.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
 LEFT JOIN student_attendances sa ON sa.session_id = s.id AND sa.student_id = roster.student_id
 WHERE roster.student_id = $3
-  AND ay.school_id = $4
+  AND NOT ay.is_demo AND ay.school_id = $4
   AND s.tanggal >= make_date($2::integer, $1::integer, 1)
   AND s.tanggal < (make_date($2::integer, $1::integer, 1) + interval '1 month')::date
   AND ($5::bigint IS NULL OR s.class_id = $5)
@@ -500,7 +505,7 @@ SELECT c.id
 FROM student_attendance_recaps r
 JOIN classes c ON c.id = r.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE r.id = $1 AND ay.school_id = $2
+WHERE r.id = $1 AND NOT ay.is_demo AND ay.school_id = $2
 FOR NO KEY UPDATE OF c
 `
 
@@ -566,7 +571,7 @@ SELECT r.status_kunci
 FROM student_attendance_recaps r
 JOIN classes c ON c.id = r.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE r.id = $1 AND ay.school_id = $2
+WHERE r.id = $1 AND NOT ay.is_demo AND ay.school_id = $2
 `
 
 type StudentAttendanceRecapStatusParams struct {

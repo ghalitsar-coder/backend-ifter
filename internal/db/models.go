@@ -20,6 +20,7 @@ type AcademicYear struct {
 	IsActive   bool      `json:"is_active"`
 	CreatedAt  time.Time `json:"created_at"`
 	SchoolID   int64     `json:"school_id"`
+	IsDemo     bool      `json:"is_demo"`
 }
 
 type AttendanceSession struct {
@@ -106,6 +107,52 @@ type DisciplineScopedViolation struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
+type DispensationMetadatum struct {
+	ID             int64              `json:"id"`
+	SchoolID       int64              `json:"school_id"`
+	StudentID      int64              `json:"student_id"`
+	StudentName    string             `json:"student_name"`
+	ClassID        int64              `json:"class_id"`
+	ClassName      string             `json:"class_name"`
+	SubmittedBy    int64              `json:"submitted_by"`
+	RequestID      uuid.UUID          `json:"request_id"`
+	Category       string             `json:"category"`
+	StartsOn       time.Time          `json:"starts_on"`
+	EndsOn         time.Time          `json:"ends_on"`
+	Note           string             `json:"note"`
+	Filename       string             `json:"filename"`
+	MimeType       string             `json:"mime_type"`
+	DocumentHash   string             `json:"document_hash"`
+	DocumentSize   int32              `json:"document_size"`
+	Status         string             `json:"status"`
+	DecidedBy      *int64             `json:"decided_by"`
+	DecidedAt      pgtype.Timestamptz `json:"decided_at"`
+	DecisionReason *string            `json:"decision_reason"`
+	CreatedAt      time.Time          `json:"created_at"`
+}
+
+type DispensationRequest struct {
+	ID             int64              `json:"id"`
+	SchoolID       int64              `json:"school_id"`
+	ClassID        int64              `json:"class_id"`
+	StudentID      int64              `json:"student_id"`
+	SubmittedBy    int64              `json:"submitted_by"`
+	RequestID      uuid.UUID          `json:"request_id"`
+	Category       string             `json:"category"`
+	StartsOn       time.Time          `json:"starts_on"`
+	EndsOn         time.Time          `json:"ends_on"`
+	Note           string             `json:"note"`
+	Filename       string             `json:"filename"`
+	MimeType       string             `json:"mime_type"`
+	DocumentHash   string             `json:"document_hash"`
+	Document       []byte             `json:"document"`
+	Status         string             `json:"status"`
+	DecidedBy      *int64             `json:"decided_by"`
+	DecidedAt      pgtype.Timestamptz `json:"decided_at"`
+	DecisionReason *string            `json:"decision_reason"`
+	CreatedAt      time.Time          `json:"created_at"`
+}
+
 type Holiday struct {
 	ID             int64     `json:"id"`
 	AcademicYearID int64     `json:"academic_year_id"`
@@ -171,6 +218,17 @@ type School struct {
 	TimeZone  string    `json:"time_zone"`
 }
 
+type SchoolAuditEvent struct {
+	ID         int64     `json:"id"`
+	SchoolID   int64     `json:"school_id"`
+	ActorID    int64     `json:"actor_id"`
+	Action     string    `json:"action"`
+	ResourceID *int64    `json:"resource_id"`
+	RequestID  string    `json:"request_id"`
+	Status     *int32    `json:"status"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
 type Staff struct {
 	ID        int64     `json:"id"`
 	UserID    *int64    `json:"user_id"`
@@ -195,6 +253,7 @@ type StaffAttendance struct {
 	Metode          string             `json:"metode"`
 	Keterangan      *string            `json:"keterangan"`
 	CreatedAt       time.Time          `json:"created_at"`
+	Revision        int64              `json:"revision"`
 }
 
 type StaffAttendanceRecap struct {
@@ -225,6 +284,7 @@ type Student struct {
 	NoHpOrtu     *string   `json:"no_hp_ortu"`
 	IsActive     bool      `json:"is_active"`
 	CreatedAt    time.Time `json:"created_at"`
+	SchoolID     *int64    `json:"school_id"`
 }
 
 type StudentAttendance struct {
@@ -304,6 +364,7 @@ type Subject struct {
 	Nama      string    `json:"nama"`
 	IsActive  bool      `json:"is_active"`
 	CreatedAt time.Time `json:"created_at"`
+	SchoolID  *int64    `json:"school_id"`
 }
 
 type User struct {

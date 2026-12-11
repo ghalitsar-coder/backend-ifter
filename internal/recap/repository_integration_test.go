@@ -37,7 +37,7 @@ func TestPostgresStudentRecapIntegration(t *testing.T) {
 	}
 	npsn := fmt.Sprintf("%08d", 10000000+rand.IntN(90000000))
 	schoolID := insert("INSERT INTO schools (npsn, nama, jenjang) VALUES ($1, 'Recap fixture', 'SD') RETURNING id", npsn)
-	yearID := insert("INSERT INTO academic_years (school_id, nama, semester, tgl_mulai, tgl_selesai) VALUES ($1, '1997/1998', 'ganjil', '1997-07-01', '1997-12-31') RETURNING id", schoolID)
+	yearID := insert("INSERT INTO academic_years (school_id, nama, semester, tgl_mulai, tgl_selesai, is_active) VALUES ($1, '1997/1998', 'ganjil', '1997-07-01', '1997-12-31', true) RETURNING id", schoolID)
 	teacherUser := insert("INSERT INTO users (school_id, username, password_hash) VALUES ($1, $2, 'test') RETURNING id", schoolID, "recap-class-"+npsn)
 	subjectUser := insert("INSERT INTO users (school_id, username, password_hash) VALUES ($1, $2, 'test') RETURNING id", schoolID, "recap-subject-"+npsn)
 	otherUser := insert("INSERT INTO users (school_id, username, password_hash) VALUES ($1, $2, 'test') RETURNING id", schoolID, "recap-other-"+npsn)
@@ -45,7 +45,7 @@ func TestPostgresStudentRecapIntegration(t *testing.T) {
 	subjectTeacher := insert("INSERT INTO staff (user_id, nama) VALUES ($1, 'Subject teacher') RETURNING id", subjectUser)
 	insert("INSERT INTO staff (user_id, nama) VALUES ($1, 'Unassigned teacher') RETURNING id", otherUser)
 	classID := insert("INSERT INTO classes (academic_year_id, nama_kelas, tingkat, wali_kelas_id) VALUES ($1, '1A', 1, $2) RETURNING id", yearID, teacher)
-	studentID := insert("INSERT INTO students (nama, jenis_kelamin) VALUES ('Recap fixture student', 'P') RETURNING id")
+	studentID := insert("INSERT INTO students (school_id, nama, jenis_kelamin) VALUES ($1, 'Recap fixture student', 'P') RETURNING id", schoolID)
 	insert("INSERT INTO class_enrollments (class_id, student_id, tgl_masuk) VALUES ($1, $2, '1997-07-01') RETURNING id", classID, studentID)
 	subjectID := insert("INSERT INTO subjects (kode, nama) VALUES ($1, 'Recap subject') RETURNING id", "R"+npsn)
 	assignmentID := insert("INSERT INTO class_subjects (class_id, subject_id, teacher_id) VALUES ($1, $2, $3) RETURNING id", classID, subjectID, subjectTeacher)
@@ -75,14 +75,18 @@ func TestPostgresStudentRecapIntegration(t *testing.T) {
 	})
 
 	const month, year = 11, 1997
+	repo := NewPostgresRepository(pool)
+	svc := NewService(repo)
+	if items, err := svc.GenerateStudentRecaps(ctx, schoolID, month, year); err == nil {
+		t.Fatalf("generated a student recap before any attendance: %+v", items)
+	}
+
 	dailyID := insert("INSERT INTO attendance_sessions (class_id, recorded_by, tanggal, is_locked) VALUES ($1, $2, '1997-11-10', true) RETURNING id", classID, teacher)
 	pendingDailyID := insert("INSERT INTO attendance_sessions (class_id, recorded_by, tanggal) VALUES ($1, $2, '1997-11-11') RETURNING id", classID, teacher)
 	subjectSessionID := insert("INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal, is_locked) VALUES ($1, $2, $3, '1997-11-10', true) RETURNING id", classID, assignmentID, subjectTeacher)
 	dailyAttendanceID := insert("INSERT INTO student_attendances (session_id, student_id, status) VALUES ($1, $2, 'hadir') RETURNING id", dailyID, studentID)
 	insert("INSERT INTO student_attendances (session_id, student_id, status) VALUES ($1, $2, 'hadir') RETURNING id", subjectSessionID, studentID)
 
-	repo := NewPostgresRepository(pool)
-	svc := NewService(repo)
 	items, err := svc.GenerateStudentRecaps(ctx, schoolID, month, year)
 	if err != nil || len(items) != 1 || items[0].TotalHadir != 1 || items[0].TotalScheduled != 2 || items[0].TotalMissing != 1 || items[0].AttendanceRate != 50 {
 		t.Fatalf("daily roster and subject totals = %+v, %v; want 1 present, 1 missing and 50%%", items, err)

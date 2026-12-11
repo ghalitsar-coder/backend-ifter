@@ -54,6 +54,7 @@ WHERE class_id = sqlc.arg(class_id)
 SELECT c.id FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 WHERE c.id = sqlc.arg(class_id) AND ay.school_id = sqlc.arg(school_id)
+  AND c.is_active AND ay.is_active AND NOT ay.is_demo
 FOR NO KEY UPDATE OF c FOR SHARE OF ay;
 
 -- name: ClassAttendanceDateAllowed :one
@@ -90,7 +91,7 @@ SELECT s.id, s.class_id, s.class_subject_id, s.recorded_by, s.tanggal, s.is_lock
 FROM attendance_sessions s
 JOIN classes c ON c.id = s.class_id
 JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE s.id = sqlc.arg(id) AND ay.school_id = sqlc.arg(school_id);
+WHERE s.id = sqlc.arg(id) AND ay.school_id = sqlc.arg(school_id) AND NOT ay.is_demo;
 
 -- name: ClassInSchool :one
 SELECT EXISTS (
@@ -161,7 +162,7 @@ SELECT c.id, c.nama_kelas, c.tingkat, s.nama AS wali_kelas
 FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 LEFT JOIN staff s ON s.id = c.wali_kelas_id
-WHERE ay.is_active AND c.is_active AND ay.school_id = sqlc.arg(school_id)
+WHERE ay.is_active AND NOT ay.is_demo AND c.is_active AND ay.school_id = sqlc.arg(school_id)
   AND (
       sqlc.narg(staff_id)::bigint IS NULL OR c.wali_kelas_id = sqlc.narg(staff_id)
       OR EXISTS (
@@ -170,3 +171,6 @@ WHERE ay.is_active AND c.is_active AND ay.school_id = sqlc.arg(school_id)
       )
   )
 ORDER BY c.tingkat, c.nama_kelas;
+
+-- name: AttendanceRosterPopulated :one
+SELECT EXISTS (SELECT 1 FROM attendance_session_roster WHERE session_id = sqlc.arg(session_id));
