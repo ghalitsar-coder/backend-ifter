@@ -174,3 +174,17 @@ ORDER BY c.tingkat, c.nama_kelas;
 
 -- name: AttendanceRosterPopulated :one
 SELECT EXISTS (SELECT 1 FROM attendance_session_roster WHERE session_id = sqlc.arg(session_id));
+-- name: ListHomeroomStudents :many
+SELECT st.id, st.nama, st.nis, st.nisn, c.id AS class_id, c.nama_kelas
+FROM classes c
+JOIN academic_years ay ON ay.id = c.academic_year_id
+JOIN schools sc ON sc.id = ay.school_id
+JOIN class_enrollments e ON e.class_id = c.id
+JOIN students st ON st.id = e.student_id AND st.school_id = sc.id
+JOIN staff w ON w.id = c.wali_kelas_id
+JOIN users u ON u.id = w.user_id AND u.school_id = sc.id
+WHERE sc.id = sqlc.arg(school_id) AND u.id = sqlc.arg(user_id)
+  AND u.is_active AND w.is_active AND ay.is_active AND NOT ay.is_demo
+  AND c.is_active AND st.is_active AND e.status = 'aktif'
+  AND e.tgl_masuk <= (now() AT TIME ZONE sc.time_zone)::date
+ORDER BY c.tingkat, c.nama_kelas, st.nama, st.id;

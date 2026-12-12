@@ -22,6 +22,7 @@ type Repository interface {
 	ListAttendances(ctx context.Context, sessionID, schoolID int64) ([]Attendance, error)
 	RecordAttendances(ctx context.Context, schoolID int64, session Session, attendances []AttendanceInput) ([]Attendance, error)
 	LockSession(ctx context.Context, schoolID int64, session Session) (Session, error)
+	HomeroomStudents(context.Context, int64, int64) ([]HomeroomStudent, error)
 	ListClasses(ctx context.Context, schoolID int64, staffID *int64) ([]Class, error)
 }
 
@@ -275,4 +276,16 @@ func toSession(row db.AttendanceSession) Session {
 		IsLocked:       row.IsLocked,
 		CreatedAt:      row.CreatedAt,
 	}
+}
+
+func (r *PostgresRepository) HomeroomStudents(ctx context.Context, schoolID, userID int64) ([]HomeroomStudent, error) {
+	rows, err := r.queries.ListHomeroomStudents(ctx, db.ListHomeroomStudentsParams{SchoolID: schoolID, UserID: userID})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]HomeroomStudent, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, HomeroomStudent{ID: row.ID, Name: row.Nama, NIS: row.Nis, NISN: row.Nisn, ClassID: row.ClassID, ClassName: row.NamaKelas})
+	}
+	return out, nil
 }

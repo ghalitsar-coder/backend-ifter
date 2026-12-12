@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ghalitsar-coder/backend-ifter/internal/db"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
 )
 
@@ -238,5 +239,54 @@ func TestPostgresHistoricalRosterAndVerifiedMonth(t *testing.T) {
 	}
 	if existing, err := repo.CreateSession(ctx, classID, 1, schoolID, nil, firstDay); err != nil || existing.ID != session.ID {
 		t.Fatalf("open existing verified session = %v (%v)", existing, err)
+	}
+}
+
+func TestHomeroomDirectoryScope(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	id := func(sql string, args ...any) int64 {
+		t.Helper()
+		var result int64
+		if err := tx.QueryRow(ctx, sql, args...).Scan(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	school := id(`insert into schools(npsn,nama,jenjang) values ('97082041','Directory fixture','SD') returning id`)
+	user := id(`insert into users(school_id,username,password_hash) values ($1,'roster-teacher-fixture','test') returning id`, school)
+	staff := id(`insert into staff(user_id,nama) values ($1,'Teacher') returning id`, user)
+	year := id(`insert into academic_years(school_id,nama,semester,tgl_mulai,tgl_selesai,is_active) values ($1,'Fixture','ganjil',current_date-30,current_date+30,true) returning id`, school)
+	for i := 0; i < 2; i++ {
+		var wali *int64
+		if i == 0 {
+			wali = &staff
+		}
+		class := id(`insert into classes(academic_year_id,wali_kelas_id,nama_kelas,tingkat) values($1,$2,$3,1) returning id`, year, wali, fmt.Sprintf("Class %d", i))
+		student := id(`insert into students(school_id,nama,jenis_kelamin) values($1,$2,'P') returning id`, school, fmt.Sprintf("Student %d", i))
+		id(`insert into class_enrollments(student_id,class_id,tgl_masuk) values($1,$2,current_date-1) returning id`, student, class)
+	}
+	q := db.New(tx)
+	for _, test := range []struct {
+		school, user int64
+		count        int
+	}{{school, user, 1}, {school, -1, 0}, {-1, user, 0}} {
+		rows, err := q.ListHomeroomStudents(ctx, db.ListHomeroomStudentsParams{SchoolID: test.school, UserID: test.user})
+		if err != nil || len(rows) != test.count || len(rows) > 0 && rows[0].Nama != "Student 0" {
+			t.Fatalf("directory: %+v %v", rows, err)
+		}
 	}
 }

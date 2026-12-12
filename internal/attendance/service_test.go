@@ -352,3 +352,7 @@ func TestListClassesReturnsRepositoryRows(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func (*fakeRepository) HomeroomStudents(context.Context, int64, int64) ([]HomeroomStudent, error) {
+	panic("unexpected roster query")
+}

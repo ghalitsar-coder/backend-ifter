@@ -398,6 +398,63 @@ func (q *Queries) ListActiveClasses(ctx context.Context, arg ListActiveClassesPa
 	return items, nil
 }
 
+const listHomeroomStudents = `-- name: ListHomeroomStudents :many
+SELECT st.id, st.nama, st.nis, st.nisn, c.id AS class_id, c.nama_kelas
+FROM classes c
+JOIN academic_years ay ON ay.id = c.academic_year_id
+JOIN schools sc ON sc.id = ay.school_id
+JOIN class_enrollments e ON e.class_id = c.id
+JOIN students st ON st.id = e.student_id AND st.school_id = sc.id
+JOIN staff w ON w.id = c.wali_kelas_id
+JOIN users u ON u.id = w.user_id AND u.school_id = sc.id
+WHERE sc.id = $1 AND u.id = $2
+  AND u.is_active AND w.is_active AND ay.is_active AND NOT ay.is_demo
+  AND c.is_active AND st.is_active AND e.status = 'aktif'
+  AND e.tgl_masuk <= (now() AT TIME ZONE sc.time_zone)::date
+ORDER BY c.tingkat, c.nama_kelas, st.nama, st.id
+`
+
+type ListHomeroomStudentsParams struct {
+	SchoolID int64 `json:"school_id"`
+	UserID   int64 `json:"user_id"`
+}
+
+type ListHomeroomStudentsRow struct {
+	ID        int64   `json:"id"`
+	Nama      string  `json:"nama"`
+	Nis       *string `json:"nis"`
+	Nisn      *string `json:"nisn"`
+	ClassID   int64   `json:"class_id"`
+	NamaKelas string  `json:"nama_kelas"`
+}
+
+func (q *Queries) ListHomeroomStudents(ctx context.Context, arg ListHomeroomStudentsParams) ([]ListHomeroomStudentsRow, error) {
+	rows, err := q.db.Query(ctx, listHomeroomStudents, arg.SchoolID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListHomeroomStudentsRow{}
+	for rows.Next() {
+		var i ListHomeroomStudentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Nama,
+			&i.Nis,
+			&i.Nisn,
+			&i.ClassID,
+			&i.NamaKelas,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionAttendances = `-- name: ListSessionAttendances :many
 SELECT st.id AS student_id, st.nis, st.nama, sa.status, sa.keterangan,
        COALESCE(sa.revision, 0)::bigint AS revision

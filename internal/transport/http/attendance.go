@@ -224,3 +224,16 @@ func sessionID(c *gin.Context) (int64, bool) {
 	}
 	return id, true
 }
+
+func (h *attendanceHandler) HomeroomStudents(c *gin.Context) {
+	actor, ok := h.actor(c)
+	if !ok {
+		return
+	}
+	students, err := h.service.HomeroomStudents(c.Request.Context(), actor)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	response.JSON(c, http.StatusOK, students)
+}

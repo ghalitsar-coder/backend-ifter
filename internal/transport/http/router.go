@@ -141,6 +141,7 @@ func New(d Deps) *gin.Engine {
 		if d.Attendance != nil {
 			attendanceHandler := newAttendanceHandler(d.Attendance, d.Logger)
 			write := middleware.RequireRoles("guru")
+			secured.GET("/homeroom/students", middleware.RequireRoles("guru"), attendanceHandler.HomeroomStudents)
 			secured.GET("/classes", attendanceHandler.ListClasses)
 			secured.POST("/attendance-sessions", write, attendanceHandler.CreateSession)
 			secured.GET("/attendance-sessions/:id", attendanceHandler.GetSession)

@@ -205,3 +205,10 @@ func validateEntries(entries []AttendanceInput) error {
 	}
 	return nil
 }
+
+func (s *Service) HomeroomStudents(ctx context.Context, actor Actor) ([]HomeroomStudent, error) {
+	if !actor.Teacher || actor.SchoolID <= 0 || actor.UserID <= 0 {
+		return nil, ErrForbidden
+	}
+	return s.repo.HomeroomStudents(ctx, actor.SchoolID, actor.UserID)
+}

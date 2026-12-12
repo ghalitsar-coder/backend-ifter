@@ -116,3 +116,12 @@ func validStatus(status string) bool {
 	}
 	return false
 }
+
+type HomeroomStudent struct {
+	ID        int64   `json:"id"`
+	Name      string  `json:"nama"`
+	NIS       *string `json:"nis"`
+	NISN      *string `json:"nisn"`
+	ClassID   int64   `json:"class_id"`
+	ClassName string  `json:"nama_kelas"`
+}
