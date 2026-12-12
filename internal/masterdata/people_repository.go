@@ -3,6 +3,7 @@ package masterdata
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -73,6 +74,66 @@ func (r *PeoplePostgresRepository) ResetStaffPassword(ctx context.Context, schoo
 	})
 	if err != nil {
 		return Staff{}, fmt.Errorf("reset school staff password: %w", err)
+	}
+	return result, nil
+}
+
+func (r *PeoplePostgresRepository) UpdateStaffAccess(ctx context.Context, schoolID, staffID int64, in StaffAccessInput) (Staff, error) {
+	var result Staff
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		userID, err := q.LockSchoolStaffAccess(ctx, db.LockSchoolStaffAccessParams{SchoolID: schoolID, StaffID: staffID})
+		if database.IsNotFound(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		readStaff := func() (Staff, error) {
+			rows, err := q.ListSchoolMasterStaff(ctx, db.ListSchoolMasterStaffParams{SchoolID: schoolID, StaffID: &staffID})
+			if err != nil {
+				return Staff{}, err
+			}
+			if len(rows) != 1 {
+				return Staff{}, ErrNotFound
+			}
+			return masterStaff(rows[0]), nil
+		}
+		current, err := readStaff()
+		if err != nil {
+			return err
+		}
+		if _, err := normalizeStaffRoles(current.Roles); err != nil {
+			return ErrNotFound
+		}
+		if current.AuthVersion != in.ExpectedAuthVersion || !current.IsActive {
+			return ErrConflict
+		}
+		if in.Deactivate {
+			if err := q.DeactivateStaffUser(ctx, userID); err != nil {
+				return err
+			}
+			if err := q.DeactivateStaffProfile(ctx, staffID); err != nil {
+				return err
+			}
+		} else if !slices.Equal(current.Roles, in.Roles) {
+			// The role-removal trigger rotates auth_version, including for an expansion of access.
+			if err := q.ClearStaffAccessRoles(ctx, userID); err != nil {
+				return err
+			}
+			count, err := q.GrantSchoolMasterStaffRoles(ctx, db.GrantSchoolMasterStaffRolesParams{SchoolID: schoolID, UserID: userID, RoleCodes: in.Roles})
+			if err != nil {
+				return err
+			}
+			if count != int64(len(in.Roles)) {
+				return ErrInvalidRelation
+			}
+		}
+		result, err = readStaff()
+		return err
+	})
+	if err != nil {
+		return Staff{}, fmt.Errorf("update staff access: %w", err)
 	}
 	return result, nil
 }

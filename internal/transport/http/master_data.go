@@ -31,6 +31,7 @@ func (h *masterDataHandler) mount(secured *gin.RouterGroup) {
 	routes.POST("/students", masterCreate(h, h.people.CreateStudent))
 	routes.PUT("/students/:id/enrollment", masterUpdate(h, h.people.ChangeEnrollment))
 	routes.POST("/staff", masterCreate(h, h.people.CreateStaff))
+	routes.PUT("/staff/:id/access", masterUpdate(h, h.people.UpdateStaffAccess))
 	routes.POST("/staff/:id/password-reset", h.resetStaffPassword)
 	routes.POST("/subjects", masterCreate(h, h.academic.CreateSubject))
 	routes.PUT("/classes/:id/subjects/:subject_id", h.assignSubject)

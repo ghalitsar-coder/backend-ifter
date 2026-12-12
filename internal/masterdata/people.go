@@ -72,7 +72,14 @@ type StaffPasswordResetInput struct {
 	ExpectedAuthVersion int64  `json:"expected_auth_version"`
 }
 
+type StaffAccessInput struct {
+	ExpectedAuthVersion int64    `json:"expected_auth_version"`
+	Deactivate          bool     `json:"deactivate"`
+	Roles               []string `json:"roles"`
+}
+
 type PeopleRepository interface {
+	UpdateStaffAccess(ctx context.Context, schoolID, staffID int64, in StaffAccessInput) (Staff, error)
 	ListStudents(ctx context.Context, schoolID int64) ([]Student, error)
 	ListStaff(ctx context.Context, schoolID int64) ([]Staff, error)
 	CreateStudent(ctx context.Context, schoolID int64, in StudentInput, date time.Time) (Student, error)
@@ -165,6 +172,20 @@ func (s *PeopleService) ResetStaffPassword(ctx context.Context, schoolID, staffI
 		return Staff{}, err
 	}
 	return s.repo.ResetStaffPassword(ctx, schoolID, staffID, in.ExpectedAuthVersion, hash)
+}
+
+func (s *PeopleService) UpdateStaffAccess(ctx context.Context, schoolID, staffID int64, in StaffAccessInput) (Staff, error) {
+	if schoolID <= 0 || staffID <= 0 || in.ExpectedAuthVersion <= 0 || (in.Deactivate && in.Roles != nil) {
+		return Staff{}, ErrInvalidInput
+	}
+	if !in.Deactivate {
+		roles, err := normalizeStaffRoles(in.Roles)
+		if err != nil {
+			return Staff{}, err
+		}
+		in.Roles = roles
+	}
+	return s.repo.UpdateStaffAccess(ctx, schoolID, staffID, in)
 }
 
 func parsePeopleDate(value string) (time.Time, error) {

@@ -36,7 +36,7 @@ func listDaily(ctx context.Context, q *db.Queries, schoolID int64, date time.Tim
 	}
 	result := make([]DailyRow, 0, len(rows))
 	for _, row := range rows {
-		item := DailyRow{StaffID: row.StaffID, Name: row.Nama, PeriodLocked: row.PeriodLocked, Revision: row.Revision}
+		item := DailyRow{Inactive: row.Inactive, StaffID: row.StaffID, Name: row.Nama, PeriodLocked: row.PeriodLocked, Revision: row.Revision}
 		if row.Status != nil && row.Metode != nil {
 			item.Attendance = &Record{
 				Date: date.Format(time.DateOnly), Status: *row.Status, Method: *row.Metode, Note: row.Keterangan,

@@ -13,7 +13,7 @@ import (
 )
 
 const listDailyStaffAttendance = `-- name: ListDailyStaffAttendance :many
-SELECT st.id AS staff_id, st.nama, a.status, a.metode, a.keterangan, a.jam_masuk, a.jam_pulang,
+SELECT st.id AS staff_id, st.nama, (NOT (st.is_active AND u.is_active))::boolean AS inactive, a.status, a.metode, a.keterangan, a.jam_masuk, a.jam_pulang,
        COALESCE(a.revision, 0)::bigint AS revision,
        COALESCE(r.status_kunci = 'dikunci', FALSE)::boolean AS period_locked
 FROM staff st
@@ -22,7 +22,7 @@ LEFT JOIN staff_attendances a ON a.staff_id = st.id AND a.tanggal = $2::date
 LEFT JOIN staff_attendance_recaps r ON r.staff_id = st.id
     AND r.bulan = EXTRACT(MONTH FROM $2::date)
     AND r.tahun = EXTRACT(YEAR FROM $2::date)
-WHERE st.is_active AND u.is_active AND ($3::bigint IS NULL OR st.id = $3)
+WHERE ((st.is_active AND u.is_active) OR a.staff_id IS NOT NULL) AND ($3::bigint IS NULL OR st.id = $3)
 ORDER BY st.nama, st.id
 `
 
@@ -35,6 +35,7 @@ type ListDailyStaffAttendanceParams struct {
 type ListDailyStaffAttendanceRow struct {
 	StaffID      int64              `json:"staff_id"`
 	Nama         string             `json:"nama"`
+	Inactive     bool               `json:"inactive"`
 	Status       *string            `json:"status"`
 	Metode       *string            `json:"metode"`
 	Keterangan   *string            `json:"keterangan"`
@@ -56,6 +57,7 @@ func (q *Queries) ListDailyStaffAttendance(ctx context.Context, arg ListDailySta
 		if err := rows.Scan(
 			&i.StaffID,
 			&i.Nama,
+			&i.Inactive,
 			&i.Status,
 			&i.Metode,
 			&i.Keterangan,

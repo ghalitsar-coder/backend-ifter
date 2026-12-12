@@ -1,6 +1,8 @@
 package discipline
 
 import (
+	"github.com/google/uuid"
+
 	"context"
 	"fmt"
 	"strings"
@@ -452,10 +454,19 @@ func (s *Service) CreateParentSummons(ctx context.Context, actor Actor, in Creat
 	if in.StudentID <= 0 {
 		return ParentSummons{}, ErrInvalidStudent
 	}
-	in.NomorSurat = strings.TrimSpace(in.NomorSurat)
+	// Issued numbers belong to the database, including requests from older clients.
+	in.NomorSurat = ""
+	if in.RequestKey != nil {
+		key, err := uuid.Parse(*in.RequestKey)
+		if err != nil {
+			return ParentSummons{}, ErrInvalidPayload
+		}
+		canonical := key.String()
+		in.RequestKey = &canonical
+	}
 	in.Ruangan = strings.TrimSpace(in.Ruangan)
 	in.Alasan = strings.TrimSpace(in.Alasan)
-	if in.NomorSurat == "" || in.Ruangan == "" || in.Alasan == "" {
+	if in.Ruangan == "" || in.Alasan == "" {
 		return ParentSummons{}, ErrInvalidPayload
 	}
 	tanggalSurat, err := ParseDate(in.TanggalSurat)
@@ -493,10 +504,9 @@ func (s *Service) UpdateParentSummons(ctx context.Context, actor Actor, id int64
 	if id <= 0 {
 		return ParentSummons{}, ErrNotFound
 	}
-	in.NomorSurat = strings.TrimSpace(in.NomorSurat)
 	in.Ruangan = strings.TrimSpace(in.Ruangan)
 	in.Alasan = strings.TrimSpace(in.Alasan)
-	if in.NomorSurat == "" || in.Ruangan == "" || in.Alasan == "" {
+	if in.Ruangan == "" || in.Alasan == "" {
 		return ParentSummons{}, ErrInvalidPayload
 	}
 	tanggalSurat, err := ParseDate(in.TanggalSurat)

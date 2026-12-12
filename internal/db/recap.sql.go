@@ -668,7 +668,7 @@ UPDATE staff_attendance_recaps r
 SET status_kunci = 'dikunci', verified_by = $1
 FROM staff st JOIN users u ON u.id = st.user_id JOIN schools sc ON sc.id = u.school_id
 WHERE r.id = $2 AND r.staff_id = st.id AND u.school_id = $3
-  AND r.status_kunci = 'draft' AND r.total_hari_kerja > 0
+  AND r.status_kunci = 'draft' AND r.total_hari_kerja > 0 AND r.total_belum_tercatat = 0
   AND r.source_revision = $4::text
   AND make_date(r.tahun, r.bulan, 1) < date_trunc('month', now() AT TIME ZONE sc.time_zone)::date
 RETURNING r.id, r.status_kunci, r.verified_by

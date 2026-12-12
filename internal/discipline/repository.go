@@ -2,7 +2,10 @@ package discipline
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -204,6 +207,8 @@ func getViolationDetail(ctx context.Context, q *db.Queries, schoolID, id int64) 
 		NIS:               it.Nis,
 		StudentName:       it.StudentName,
 		NamaKelas:         it.NamaKelas,
+		IncidentClassID:   it.IncidentClassID,
+		IncidentGrade:     it.IncidentGrade,
 		ViolationCode:     it.ViolationCode,
 		ViolationName:     it.ViolationName,
 		ViolationCategory: it.ViolationCategory,
@@ -284,6 +289,8 @@ func (r *PostgresRepository) ListViolations(ctx context.Context, schoolID int64,
 			NIS:               row.Nis,
 			StudentName:       row.StudentName,
 			NamaKelas:         row.NamaKelas,
+			IncidentClassID:   row.IncidentClassID,
+			IncidentGrade:     row.IncidentGrade,
 			ViolationCode:     row.ViolationCode,
 			ViolationName:     row.ViolationName,
 			ViolationCategory: row.ViolationCategory,
@@ -645,6 +652,8 @@ func attachInspectionViolations(ctx context.Context, q *db.Queries, schoolID int
 			NIS:               row.Nis,
 			StudentName:       row.StudentName,
 			NamaKelas:         &row.NamaKelas,
+			IncidentClassID:   &row.IncidentClassID,
+			IncidentGrade:     &row.IncidentGrade,
 			ViolationCode:     row.ViolationCode,
 			ViolationName:     row.ViolationName,
 			ViolationCategory: row.ViolationCategory,
@@ -882,6 +891,8 @@ func ptrTime(ts pgtype.Timestamptz) *time.Time {
 
 func mapParentSummonsRow(row db.GetParentSummonsRow) ParentSummons {
 	return ParentSummons{
+		SchoolName: row.SchoolName, SchoolNPSN: row.SchoolNpsn, SchoolTimezone: row.SchoolTimezone,
+		PrincipalName: row.PrincipalName, PrincipalNIP: row.PrincipalNip, CreatorNIP: row.CreatorNip,
 		ID:              row.ID,
 		SchoolID:        row.SchoolID,
 		StudentID:       row.StudentID,
@@ -917,29 +928,7 @@ func (r *PostgresRepository) ListParentSummons(ctx context.Context, schoolID int
 	}
 	res := make([]ParentSummons, 0, len(rows))
 	for _, row := range rows {
-		res = append(res, ParentSummons{
-			ID:              row.ID,
-			SchoolID:        row.SchoolID,
-			StudentID:       row.StudentID,
-			CreatedBy:       row.CreatedBy,
-			NomorSurat:      row.NomorSurat,
-			TanggalSurat:    Date(row.TanggalSurat),
-			JadwalPertemuan: row.JadwalPertemuan,
-			Ruangan:         row.Ruangan,
-			Alasan:          row.Alasan,
-			NamaOrtu:        row.NamaOrtu,
-			NoHpOrtu:        row.NoHpOrtu,
-			Status:          row.Status,
-			SentAt:          ptrTime(row.SentAt),
-			CompletedAt:     ptrTime(row.CompletedAt),
-			CatatanHasil:    row.CatatanHasil,
-			CreatedAt:       row.CreatedAt,
-			NIS:             row.Nis,
-			StudentName:     row.StudentName,
-			NamaKelas:       row.NamaKelas,
-			CreatedByName:   row.CreatedByName,
-			TotalPoints:     row.TotalPoints,
-		})
+		res = append(res, mapParentSummonsRow(db.GetParentSummonsRow(row)))
 	}
 	return res, nil
 }
@@ -948,14 +937,27 @@ func (r *PostgresRepository) CreateParentSummons(ctx context.Context, schoolID i
 	var row db.GetParentSummonsRow
 	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
 		qtx := r.queries.WithTx(tx)
+		// Serialize issuance with retries before reading a request key or reserving a number.
+		if _, err := qtx.LockRecapSchool(ctx, schoolID); err != nil {
+			return err
+		}
 		if _, err := lockDisciplineStudentClass(ctx, qtx, schoolID, in.StudentID, nil, tanggalSurat); err != nil {
 			return err
 		}
-		id, err := qtx.CreateParentSummons(ctx, db.CreateParentSummonsParams{
-			SchoolID: schoolID, StudentID: in.StudentID, CreatedBy: createdBy, NomorSurat: in.NomorSurat,
+		args := db.CreateParentSummonsParams{
+			SchoolID: schoolID, StudentID: in.StudentID, CreatedBy: createdBy, RequestKey: in.RequestKey,
 			TanggalSurat: tanggalSurat, JadwalPertemuan: jadwal, Ruangan: in.Ruangan,
 			Alasan: in.Alasan, NamaOrtu: in.NamaOrtu, NoHpOrtu: in.NoHpOrtu, Status: in.Status,
-		})
+		}
+		if in.RequestKey != nil {
+			payload, err := json.Marshal(args)
+			if err != nil {
+				return err
+			}
+			digest := fmt.Sprintf("%x", sha256.Sum256(payload))
+			args.RequestHash = &digest
+		}
+		id, err := issueParentSummons(ctx, qtx, args)
 		if err != nil {
 			return err
 		}
@@ -968,9 +970,37 @@ func (r *PostgresRepository) CreateParentSummons(ctx context.Context, schoolID i
 	return mapParentSummonsRow(row), nil
 }
 
+// The counter and issued letter commit together. The uniqueness constraints
+// arbitrate concurrent retries and numbers already held by legacy records.
+func issueParentSummons(ctx context.Context, q *db.Queries, args db.CreateParentSummonsParams) (int64, error) {
+	period := time.Date(args.TanggalSurat.Year(), args.TanggalSurat.Month(), 1, 0, 0, 0, 0, time.UTC)
+	for {
+		if args.RequestKey != nil {
+			existing, err := q.GetSummonsByRequest(ctx, db.GetSummonsByRequestParams{SchoolID: args.SchoolID, RequestKey: args.RequestKey})
+			if err == nil {
+				if existing.RequestHash == nil || *existing.RequestHash != *args.RequestHash {
+					return 0, ErrConflict
+				}
+				return existing.ID, nil
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return 0, err
+			}
+		}
+		serial, err := q.AllocateSummonsSequence(ctx, db.AllocateSummonsSequenceParams{SchoolID: args.SchoolID, Period: period})
+		if err != nil {
+			return 0, err
+		}
+		args.NomorSurat = fmt.Sprintf("%03d/KESISWAAN/%02d/%04d", serial, period.Month(), period.Year())
+		id, err := q.CreateParentSummons(ctx, args)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return id, err
+		}
+	}
+}
+
 func (r *PostgresRepository) UpdateParentSummons(ctx context.Context, schoolID, id int64, in UpdateParentSummonsInput, tanggalSurat, jadwal time.Time) (ParentSummons, error) {
 	updatedID, err := r.queries.UpdateParentSummons(ctx, db.UpdateParentSummonsParams{
-		NomorSurat:      in.NomorSurat,
 		TanggalSurat:    tanggalSurat,
 		JadwalPertemuan: jadwal,
 		Ruangan:         in.Ruangan,

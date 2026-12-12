@@ -124,7 +124,7 @@ SELECT EXISTS (
 
 -- name: ListViolationsByInspectionIDs :many
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas,
+       s.nis, s.nama AS student_name, c.id AS incident_class_id, c.tingkat AS incident_grade, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
 FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
@@ -142,7 +142,7 @@ RETURNING id, school_id, inspection_id, student_id, violation_type_id, poin, ket
 
 -- name: GetStudentViolationByID :one
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas,
+       s.nis, s.nama AS student_name, c.id AS incident_class_id, c.tingkat AS incident_grade, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
 FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
@@ -155,7 +155,7 @@ WHERE sv.id = sqlc.arg(id) AND sv.school_id = sqlc.arg(school_id);
 
 -- name: ListStudentViolations :many
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas,
+       s.nis, s.nama AS student_name, c.id AS incident_class_id, c.tingkat AS incident_grade, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
 FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
@@ -310,9 +310,21 @@ WHERE id = sqlc.arg(id) AND school_id = sqlc.arg(school_id);
 -- name: ListParentSummons :many
 SELECT ps.id, ps.school_id, ps.student_id, ps.created_by, ps.nomor_surat, ps.tanggal_surat, ps.jadwal_pertemuan,
        ps.ruangan, ps.alasan, ps.nama_ortu, ps.no_hp_ortu, ps.status, ps.sent_at, ps.completed_at, ps.catatan_hasil, ps.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name,
+       s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name, st.nip AS creator_nip,
+       sch.nama AS school_name, sch.npsn AS school_npsn, sch.time_zone AS school_timezone,
+       COALESCE(head.principal_name, '')::varchar AS principal_name, COALESCE(head.principal_nip, '')::varchar AS principal_nip,
        COALESCE((SELECT SUM(sv.poin) FROM discipline_scoped_violations sv WHERE sv.student_id = ps.student_id AND sv.school_id = ps.school_id), 0)::bigint AS total_points
 FROM parent_summons ps
+JOIN schools sch ON sch.id = ps.school_id
+LEFT JOIN LATERAL (
+    SELECT MIN(pr.nama)::varchar AS principal_name, MIN(pr.nip)::varchar AS principal_nip
+    FROM staff pr
+    JOIN users u ON u.id = pr.user_id
+    JOIN user_roles ur ON ur.user_id = u.id
+    JOIN roles role ON role.id = ur.role_id AND role.kode = 'kepala_sekolah'
+    WHERE u.school_id = ps.school_id AND u.is_active AND pr.is_active
+    HAVING COUNT(*) = 1
+) head ON true
 JOIN students s ON s.id = ps.student_id
 JOIN discipline_school_students ds ON ds.student_id = s.id AND ds.school_id = ps.school_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
@@ -329,9 +341,21 @@ ORDER BY ps.tanggal_surat DESC, ps.created_at DESC;
 -- name: GetParentSummons :one
 SELECT ps.id, ps.school_id, ps.student_id, ps.created_by, ps.nomor_surat, ps.tanggal_surat, ps.jadwal_pertemuan,
        ps.ruangan, ps.alasan, ps.nama_ortu, ps.no_hp_ortu, ps.status, ps.sent_at, ps.completed_at, ps.catatan_hasil, ps.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name,
+       s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name, st.nip AS creator_nip,
+       sch.nama AS school_name, sch.npsn AS school_npsn, sch.time_zone AS school_timezone,
+       COALESCE(head.principal_name, '')::varchar AS principal_name, COALESCE(head.principal_nip, '')::varchar AS principal_nip,
        COALESCE((SELECT SUM(sv.poin) FROM discipline_scoped_violations sv WHERE sv.student_id = ps.student_id AND sv.school_id = ps.school_id), 0)::bigint AS total_points
 FROM parent_summons ps
+JOIN schools sch ON sch.id = ps.school_id
+LEFT JOIN LATERAL (
+    SELECT MIN(pr.nama)::varchar AS principal_name, MIN(pr.nip)::varchar AS principal_nip
+    FROM staff pr
+    JOIN users u ON u.id = pr.user_id
+    JOIN user_roles ur ON ur.user_id = u.id
+    JOIN roles role ON role.id = ur.role_id AND role.kode = 'kepala_sekolah'
+    WHERE u.school_id = ps.school_id AND u.is_active AND pr.is_active
+    HAVING COUNT(*) = 1
+) head ON true
 JOIN students s ON s.id = ps.student_id
 JOIN discipline_school_students ds ON ds.student_id = s.id AND ds.school_id = ps.school_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
@@ -342,15 +366,25 @@ LEFT JOIN staff st ON st.id = ps.created_by
     AND EXISTS (SELECT 1 FROM users u WHERE u.id = st.user_id AND u.school_id = ps.school_id)
 WHERE ps.id = sqlc.arg(id) AND ps.school_id = sqlc.arg(school_id);
 
+-- name: AllocateSummonsSequence :one
+INSERT INTO summons_counters (school_id, period, last_number)
+VALUES (sqlc.arg(school_id), sqlc.arg(period), 1)
+ON CONFLICT (school_id, period) DO UPDATE SET last_number = summons_counters.last_number + 1
+RETURNING last_number;
+
+-- name: GetSummonsByRequest :one
+SELECT id, request_hash FROM parent_summons
+WHERE school_id = sqlc.arg(school_id) AND request_key = sqlc.arg(request_key);
+
 -- name: CreateParentSummons :one
-INSERT INTO parent_summons (school_id, student_id, created_by, nomor_surat, tanggal_surat, jadwal_pertemuan, ruangan, alasan, nama_ortu, no_hp_ortu, status)
-VALUES (sqlc.arg(school_id), sqlc.arg(student_id), sqlc.narg(created_by), sqlc.arg(nomor_surat), sqlc.arg(tanggal_surat), sqlc.arg(jadwal_pertemuan), sqlc.arg(ruangan), sqlc.arg(alasan), sqlc.narg(nama_ortu), sqlc.narg(no_hp_ortu), sqlc.arg(status))
+INSERT INTO parent_summons (school_id, student_id, created_by, nomor_surat, tanggal_surat, jadwal_pertemuan, ruangan, alasan, nama_ortu, no_hp_ortu, status, request_key, request_hash)
+VALUES (sqlc.arg(school_id), sqlc.arg(student_id), sqlc.narg(created_by), sqlc.arg(nomor_surat), sqlc.arg(tanggal_surat), sqlc.arg(jadwal_pertemuan), sqlc.arg(ruangan), sqlc.arg(alasan), sqlc.narg(nama_ortu), sqlc.narg(no_hp_ortu), sqlc.arg(status), sqlc.narg(request_key), sqlc.narg(request_hash))
+ON CONFLICT DO NOTHING
 RETURNING id;
 
 -- name: UpdateParentSummons :one
 UPDATE parent_summons
-SET nomor_surat = sqlc.arg(nomor_surat),
-    tanggal_surat = sqlc.arg(tanggal_surat),
+SET tanggal_surat = sqlc.arg(tanggal_surat),
     jadwal_pertemuan = sqlc.arg(jadwal_pertemuan),
     ruangan = sqlc.arg(ruangan),
     alasan = sqlc.arg(alasan),

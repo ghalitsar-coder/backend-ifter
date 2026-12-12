@@ -179,6 +179,17 @@ func TestPostgresPeopleTransactions(t *testing.T) {
 			bcrypt.CompareHashAndPassword([]byte(hash), []byte("replacement-password-fixture")) != nil {
 			t.Fatalf("saved replacement password is unusable or was overwritten: %v", err)
 		}
+		change := StaffAccessInput{ExpectedAuthVersion: recovered.AuthVersion, Roles: []string{"guru"}}
+		if _, err := service.UpdateStaffAccess(ctx, second, created.ID, change); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("cross-school role edit: %v", err)
+		}
+		changed, err := service.UpdateStaffAccess(ctx, first, created.ID, change)
+		if err != nil || !slices.Equal(changed.Roles, change.Roles) || changed.AuthVersion <= recovered.AuthVersion {
+			t.Fatalf("role change: %+v, %v", changed, err)
+		}
+		if roles, err := authRepo.FindSessionRoles(ctx, account.ID, first, recovered.AuthVersion, sessionID); err != nil || len(roles) != 0 {
+			t.Fatalf("old session after role change: %v %v", roles, err)
+		}
 		if _, err := pool.Exec(ctx, `INSERT INTO user_roles (user_id,role_id)
 			SELECT u.id,r.id FROM users u CROSS JOIN roles r WHERE u.username=$1 AND r.kode='admin'`, username); err != nil {
 			t.Fatal(err)
@@ -186,6 +197,22 @@ func TestPostgresPeopleTransactions(t *testing.T) {
 		reset.ExpectedAuthVersion = recovered.AuthVersion
 		if _, err := service.ResetStaffPassword(ctx, first, created.ID, reset); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("administrator account reset error = %v, want not found", err)
+		}
+		if _, err := service.UpdateStaffAccess(ctx, first, created.ID, StaffAccessInput{ExpectedAuthVersion: changed.AuthVersion, Deactivate: true}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("admin deactivation: %v", err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM user_roles WHERE user_id=$1 AND role_id=(SELECT id FROM roles WHERE kode='admin')`, account.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := pool.QueryRow(ctx, `SELECT auth_version FROM users WHERE id=$1`, account.ID).Scan(&changed.AuthVersion); err != nil {
+			t.Fatal(err)
+		}
+		stopped, err := service.UpdateStaffAccess(ctx, first, created.ID, StaffAccessInput{ExpectedAuthVersion: changed.AuthVersion, Deactivate: true})
+		if err != nil || stopped.IsActive {
+			t.Fatalf("deactivate: %+v %v", stopped, err)
+		}
+		if roles, err := authRepo.FindSessionRoles(ctx, account.ID, first, changed.AuthVersion, sessionID); err != nil || len(roles) != 0 {
+			t.Fatalf("old session after deactivation: %v %v", roles, err)
 		}
 	})
 }

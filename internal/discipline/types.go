@@ -135,6 +135,8 @@ type StudentViolation struct {
 	CreatedAt         time.Time `json:"created_at"`
 	NIS               *string   `json:"nis"`
 	StudentName       string    `json:"student_name"`
+	IncidentClassID   *int64    `json:"incident_class_id"`
+	IncidentGrade     *int16    `json:"incident_grade"`
 	NamaKelas         *string   `json:"nama_kelas"`
 	ViolationCode     string    `json:"violation_code"`
 	ViolationName     string    `json:"violation_name"`
@@ -228,6 +230,12 @@ type ListCounselingFilter struct {
 }
 
 type ParentSummons struct {
+	SchoolName      string     `json:"school_name"`
+	SchoolNPSN      string     `json:"school_npsn"`
+	SchoolTimezone  string     `json:"school_timezone"`
+	PrincipalName   string     `json:"principal_name,omitempty"`
+	PrincipalNIP    string     `json:"principal_nip,omitempty"`
+	CreatorNIP      *string    `json:"creator_nip,omitempty"`
 	ID              int64      `json:"id"`
 	SchoolID        int64      `json:"school_id"`
 	StudentID       int64      `json:"student_id"`
@@ -252,6 +260,7 @@ type ParentSummons struct {
 }
 
 type CreateParentSummonsInput struct {
+	RequestKey      *string `json:"request_key,omitempty"`
 	StudentID       int64   `json:"student_id"`
 	NomorSurat      string  `json:"nomor_surat"`
 	TanggalSurat    string  `json:"tanggal_surat"`

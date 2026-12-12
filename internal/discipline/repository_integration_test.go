@@ -44,6 +44,7 @@ func insertDisciplineFixture(t *testing.T, pool *pgxpool.Pool) disciplineFixture
 			query string
 			id    int64
 		}{
+			{`DELETE FROM parent_summons WHERE school_id = $1`, school},
 			{`DELETE FROM student_violations WHERE school_id = $1`, school},
 			{`DELETE FROM discipline_inspections WHERE school_id = $1`, school},
 			{`DELETE FROM violation_types WHERE school_id = $1`, school},
@@ -227,7 +228,7 @@ func TestPostgresViolationRetainsIncidentClassAfterTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := svc.ListViolations(ctx, fixture.actor, ListViolationsFilter{ClassID: &fixture.classID})
-	if err != nil || len(got) != 1 || got[0].ID != violation.ID || got[0].NamaKelas == nil || *got[0].NamaKelas != "1A" {
+	if err != nil || len(got) != 1 || got[0].ID != violation.ID || got[0].IncidentClassID == nil || *got[0].IncidentClassID != fixture.classID || got[0].IncidentGrade == nil || *got[0].IncidentGrade != 1 || got[0].NamaKelas == nil || *got[0].NamaKelas != "1A" {
 		t.Fatalf("historical violations for class 1A = %+v, %v", got, err)
 	}
 }
@@ -327,3 +328,42 @@ func (t *cancelViolationDetailRead) TraceQueryStart(ctx context.Context, _ *pgx.
 }
 
 func (*cancelViolationDetailRead) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestConcurrentSummonsNumbers(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	local := insertDisciplineFixture(t, pool)
+	svc := NewService(NewPostgresRepository(pool))
+	key := "b8bebf96-d244-4192-b7db-327668f80763"
+	input := CreateParentSummonsInput{StudentID: local.studentID, TanggalSurat: "2026-11-23", JadwalPertemuan: "2026-11-25T09:00", Ruangan: "Ruang BK", Alasan: "Konsultasi", RequestKey: &key}
+	type result struct {
+		letter ParentSummons
+		err    error
+	}
+	results := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() { v, e := svc.CreateParentSummons(ctx, local.actor, input); results <- result{v, e} }()
+	}
+	a, b := <-results, <-results
+	if a.err != nil || b.err != nil || a.letter.ID != b.letter.ID || a.letter.NomorSurat != "001/KESISWAAN/11/2026" {
+		t.Fatalf("concurrent submissions: %+v, %+v", a, b)
+	}
+	input.Alasan = "Changed"
+	if _, err := svc.CreateParentSummons(ctx, local.actor, input); !errors.Is(err, ErrConflict) {
+		t.Fatalf("changed replay: %v", err)
+	}
+	next := "a0dfab06-b692-4bb0-9861-f97236c5948e"
+	input.RequestKey = &next
+	v, err := svc.CreateParentSummons(ctx, local.actor, input)
+	if err != nil || v.NomorSurat != "002/KESISWAAN/11/2026" {
+		t.Fatalf("next number: %+v %v", v, err)
+	}
+}

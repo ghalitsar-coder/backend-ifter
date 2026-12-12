@@ -179,6 +179,8 @@ type ParentSummon struct {
 	CompletedAt     pgtype.Timestamptz `json:"completed_at"`
 	CatatanHasil    *string            `json:"catatan_hasil"`
 	CreatedAt       time.Time          `json:"created_at"`
+	RequestKey      *string            `json:"request_key"`
+	RequestHash     *string            `json:"request_hash"`
 }
 
 type QrSession struct {
@@ -365,6 +367,12 @@ type Subject struct {
 	IsActive  bool      `json:"is_active"`
 	CreatedAt time.Time `json:"created_at"`
 	SchoolID  *int64    `json:"school_id"`
+}
+
+type SummonsCounter struct {
+	SchoolID   int64     `json:"school_id"`
+	Period     time.Time `json:"period"`
+	LastNumber int64     `json:"last_number"`
 }
 
 type User struct {

@@ -293,6 +293,9 @@ func TestPostgresStaffRecapIntegration(t *testing.T) {
 		t.Fatalf("ListStaffRecaps(other school) = %+v, %v; want empty, nil", otherSchool, err)
 	}
 
+	if _, err := NewService(repo).VerifyStaffRecap(ctx, recapID, 1, 2, reviewedRevision); !errors.Is(err, ErrStale) {
+		t.Fatalf("incomplete staff recap should stay draft, got %v", err)
+	}
 	_, err = pool.Exec(ctx, `
 		UPDATE staff_attendances SET keterangan = 'Reviewed note changed'
 		WHERE staff_id = 1 AND tanggal = (
@@ -303,6 +306,14 @@ func TestPostgresStaffRecapIntegration(t *testing.T) {
 	}
 	if _, err := NewService(repo).VerifyStaffRecap(ctx, recapID, 1, 2, reviewedRevision); !errors.Is(err, ErrStale) {
 		t.Fatalf("staff note changed without changing totals: got %v, want stale review", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO staff_attendances(staff_id, tanggal, status, metode)
+		SELECT 1, day::date, 'izin', 'manual'
+		FROM generate_series($1::date, $2::date - 1, interval '1 day') day
+		WHERE extract(isodow FROM day) <= 5
+		  AND NOT EXISTS (SELECT 1 FROM holidays WHERE academic_year_id = 1 AND tanggal = day::date)
+		ON CONFLICT (staff_id,tanggal) DO NOTHING`, startsOn, endsOn); err != nil {
+		t.Fatal(err)
 	}
 	if err := repo.GenerateStaffRecaps(ctx, 1, month, year); err != nil {
 		t.Fatal(err)

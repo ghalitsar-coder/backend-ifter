@@ -108,3 +108,18 @@ WHERE st.user_id = u.id AND st.id = sqlc.arg(staff_id)
     SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
     WHERE ur.user_id = u.id AND r.kode NOT IN ('guru', 'tu', 'kepala_sekolah', 'kesiswaan')
   );
+
+-- name: LockSchoolStaffAccess :one
+SELECT u.id
+FROM users u JOIN staff st ON st.user_id = u.id
+WHERE u.school_id = sqlc.arg(school_id) AND st.id = sqlc.arg(staff_id)
+FOR UPDATE OF u, st;
+
+-- name: ClearStaffAccessRoles :exec
+DELETE FROM user_roles WHERE user_id = sqlc.arg(user_id);
+
+-- name: DeactivateStaffUser :exec
+UPDATE users SET is_active = false WHERE id = sqlc.arg(user_id);
+
+-- name: DeactivateStaffProfile :exec
+UPDATE staff SET is_active = false WHERE id = sqlc.arg(staff_id);

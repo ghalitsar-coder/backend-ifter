@@ -40,6 +40,15 @@ func (q *Queries) AddSchoolMasterStudentEnrollment(ctx context.Context, arg AddS
 	return result.RowsAffected(), nil
 }
 
+const clearStaffAccessRoles = `-- name: ClearStaffAccessRoles :exec
+DELETE FROM user_roles WHERE user_id = $1
+`
+
+func (q *Queries) ClearStaffAccessRoles(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, clearStaffAccessRoles, userID)
+	return err
+}
+
 const closeSchoolMasterStudentEnrollment = `-- name: CloseSchoolMasterStudentEnrollment :execrows
 UPDATE class_enrollments e
 SET status = 'pindah'
@@ -139,6 +148,24 @@ func (q *Queries) CreateSchoolMasterStudent(ctx context.Context, arg CreateSchoo
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const deactivateStaffProfile = `-- name: DeactivateStaffProfile :exec
+UPDATE staff SET is_active = false WHERE id = $1
+`
+
+func (q *Queries) DeactivateStaffProfile(ctx context.Context, staffID int64) error {
+	_, err := q.db.Exec(ctx, deactivateStaffProfile, staffID)
+	return err
+}
+
+const deactivateStaffUser = `-- name: DeactivateStaffUser :exec
+UPDATE users SET is_active = false WHERE id = $1
+`
+
+func (q *Queries) DeactivateStaffUser(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, deactivateStaffUser, userID)
+	return err
 }
 
 const getSchoolMasterStudentEnrollment = `-- name: GetSchoolMasterStudentEnrollment :one
@@ -357,6 +384,25 @@ type LockSchoolMasterStudentParams struct {
 
 func (q *Queries) LockSchoolMasterStudent(ctx context.Context, arg LockSchoolMasterStudentParams) (int64, error) {
 	row := q.db.QueryRow(ctx, lockSchoolMasterStudent, arg.StudentID, arg.SchoolID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockSchoolStaffAccess = `-- name: LockSchoolStaffAccess :one
+SELECT u.id
+FROM users u JOIN staff st ON st.user_id = u.id
+WHERE u.school_id = $1 AND st.id = $2
+FOR UPDATE OF u, st
+`
+
+type LockSchoolStaffAccessParams struct {
+	SchoolID int64 `json:"school_id"`
+	StaffID  int64 `json:"staff_id"`
+}
+
+func (q *Queries) LockSchoolStaffAccess(ctx context.Context, arg LockSchoolStaffAccessParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockSchoolStaffAccess, arg.SchoolID, arg.StaffID)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

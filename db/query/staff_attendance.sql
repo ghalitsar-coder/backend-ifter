@@ -1,5 +1,5 @@
 -- name: ListDailyStaffAttendance :many
-SELECT st.id AS staff_id, st.nama, a.status, a.metode, a.keterangan, a.jam_masuk, a.jam_pulang,
+SELECT st.id AS staff_id, st.nama, (NOT (st.is_active AND u.is_active))::boolean AS inactive, a.status, a.metode, a.keterangan, a.jam_masuk, a.jam_pulang,
        COALESCE(a.revision, 0)::bigint AS revision,
        COALESCE(r.status_kunci = 'dikunci', FALSE)::boolean AS period_locked
 FROM staff st
@@ -8,7 +8,7 @@ LEFT JOIN staff_attendances a ON a.staff_id = st.id AND a.tanggal = sqlc.arg(tan
 LEFT JOIN staff_attendance_recaps r ON r.staff_id = st.id
     AND r.bulan = EXTRACT(MONTH FROM sqlc.arg(tanggal)::date)
     AND r.tahun = EXTRACT(YEAR FROM sqlc.arg(tanggal)::date)
-WHERE st.is_active AND u.is_active AND (sqlc.narg(staff_id)::bigint IS NULL OR st.id = sqlc.narg(staff_id))
+WHERE ((st.is_active AND u.is_active) OR a.staff_id IS NOT NULL) AND (sqlc.narg(staff_id)::bigint IS NULL OR st.id = sqlc.narg(staff_id))
 ORDER BY st.nama, st.id;
 
 -- name: LockManualStaffAttendanceTarget :one

@@ -31,6 +31,7 @@ type Record struct {
 }
 
 type DailyRow struct {
+	Inactive     bool    `json:"inactive"`
 	StaffID      int64   `json:"staff_id"`
 	Name         string  `json:"nama"`
 	PeriodLocked bool    `json:"period_locked"`

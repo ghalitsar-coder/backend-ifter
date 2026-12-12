@@ -136,6 +136,11 @@ func TestPostgresManualStaffAttendanceAndPersonalHistory(t *testing.T) {
 		t.Fatalf("outside-school personal read = %v, want not found", err)
 	}
 
+	exec(`INSERT INTO staff_attendances (staff_id, tanggal, status, metode)
+		SELECT $1, d::date, 'hadir', 'manual'
+		FROM generate_series($2::date, $3::date - 1, interval '1 day') d
+		WHERE extract(isodow FROM d) <= 5 ON CONFLICT (staff_id, tanggal) DO NOTHING`,
+		staffID, monthStart, monthStart.AddDate(0, 1, 0))
 	reports := recap.NewPostgresRepository(pool)
 	if err := reports.GenerateStaffRecaps(ctx, school, int16(date.Month()), int16(date.Year())); err != nil {
 		t.Fatal(err)

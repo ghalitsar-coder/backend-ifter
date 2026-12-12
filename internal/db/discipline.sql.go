@@ -12,6 +12,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const allocateSummonsSequence = `-- name: AllocateSummonsSequence :one
+INSERT INTO summons_counters (school_id, period, last_number)
+VALUES ($1, $2, 1)
+ON CONFLICT (school_id, period) DO UPDATE SET last_number = summons_counters.last_number + 1
+RETURNING last_number
+`
+
+type AllocateSummonsSequenceParams struct {
+	SchoolID int64     `json:"school_id"`
+	Period   time.Time `json:"period"`
+}
+
+func (q *Queries) AllocateSummonsSequence(ctx context.Context, arg AllocateSummonsSequenceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, allocateSummonsSequence, arg.SchoolID, arg.Period)
+	var last_number int64
+	err := row.Scan(&last_number)
+	return last_number, err
+}
+
 const countStudentViolationsByType = `-- name: CountStudentViolationsByType :one
 SELECT COUNT(*)::bigint
 FROM student_violations
@@ -103,8 +122,9 @@ func (q *Queries) CreateDisciplineInspection(ctx context.Context, arg CreateDisc
 }
 
 const createParentSummons = `-- name: CreateParentSummons :one
-INSERT INTO parent_summons (school_id, student_id, created_by, nomor_surat, tanggal_surat, jadwal_pertemuan, ruangan, alasan, nama_ortu, no_hp_ortu, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO parent_summons (school_id, student_id, created_by, nomor_surat, tanggal_surat, jadwal_pertemuan, ruangan, alasan, nama_ortu, no_hp_ortu, status, request_key, request_hash)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT DO NOTHING
 RETURNING id
 `
 
@@ -120,6 +140,8 @@ type CreateParentSummonsParams struct {
 	NamaOrtu        *string   `json:"nama_ortu"`
 	NoHpOrtu        *string   `json:"no_hp_ortu"`
 	Status          string    `json:"status"`
+	RequestKey      *string   `json:"request_key"`
+	RequestHash     *string   `json:"request_hash"`
 }
 
 func (q *Queries) CreateParentSummons(ctx context.Context, arg CreateParentSummonsParams) (int64, error) {
@@ -135,6 +157,8 @@ func (q *Queries) CreateParentSummons(ctx context.Context, arg CreateParentSummo
 		arg.NamaOrtu,
 		arg.NoHpOrtu,
 		arg.Status,
+		arg.RequestKey,
+		arg.RequestHash,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -416,9 +440,21 @@ func (q *Queries) GetDisciplineInspection(ctx context.Context, arg GetDiscipline
 const getParentSummons = `-- name: GetParentSummons :one
 SELECT ps.id, ps.school_id, ps.student_id, ps.created_by, ps.nomor_surat, ps.tanggal_surat, ps.jadwal_pertemuan,
        ps.ruangan, ps.alasan, ps.nama_ortu, ps.no_hp_ortu, ps.status, ps.sent_at, ps.completed_at, ps.catatan_hasil, ps.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name,
+       s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name, st.nip AS creator_nip,
+       sch.nama AS school_name, sch.npsn AS school_npsn, sch.time_zone AS school_timezone,
+       COALESCE(head.principal_name, '')::varchar AS principal_name, COALESCE(head.principal_nip, '')::varchar AS principal_nip,
        COALESCE((SELECT SUM(sv.poin) FROM discipline_scoped_violations sv WHERE sv.student_id = ps.student_id AND sv.school_id = ps.school_id), 0)::bigint AS total_points
 FROM parent_summons ps
+JOIN schools sch ON sch.id = ps.school_id
+LEFT JOIN LATERAL (
+    SELECT MIN(pr.nama)::varchar AS principal_name, MIN(pr.nip)::varchar AS principal_nip
+    FROM staff pr
+    JOIN users u ON u.id = pr.user_id
+    JOIN user_roles ur ON ur.user_id = u.id
+    JOIN roles role ON role.id = ur.role_id AND role.kode = 'kepala_sekolah'
+    WHERE u.school_id = ps.school_id AND u.is_active AND pr.is_active
+    HAVING COUNT(*) = 1
+) head ON true
 JOIN students s ON s.id = ps.student_id
 JOIN discipline_school_students ds ON ds.student_id = s.id AND ds.school_id = ps.school_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
@@ -456,6 +492,12 @@ type GetParentSummonsRow struct {
 	StudentName     string             `json:"student_name"`
 	NamaKelas       *string            `json:"nama_kelas"`
 	CreatedByName   *string            `json:"created_by_name"`
+	CreatorNip      *string            `json:"creator_nip"`
+	SchoolName      string             `json:"school_name"`
+	SchoolNpsn      string             `json:"school_npsn"`
+	SchoolTimezone  string             `json:"school_timezone"`
+	PrincipalName   string             `json:"principal_name"`
+	PrincipalNip    string             `json:"principal_nip"`
 	TotalPoints     int64              `json:"total_points"`
 }
 
@@ -483,6 +525,12 @@ func (q *Queries) GetParentSummons(ctx context.Context, arg GetParentSummonsPara
 		&i.StudentName,
 		&i.NamaKelas,
 		&i.CreatedByName,
+		&i.CreatorNip,
+		&i.SchoolName,
+		&i.SchoolNpsn,
+		&i.SchoolTimezone,
+		&i.PrincipalName,
+		&i.PrincipalNip,
 		&i.TotalPoints,
 	)
 	return i, err
@@ -515,7 +563,7 @@ func (q *Queries) GetStudentPointsSummary(ctx context.Context, arg GetStudentPoi
 
 const getStudentViolationByID = `-- name: GetStudentViolationByID :one
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas,
+       s.nis, s.nama AS student_name, c.id AS incident_class_id, c.tingkat AS incident_grade, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
 FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
@@ -545,6 +593,8 @@ type GetStudentViolationByIDRow struct {
 	CreatedAt         time.Time `json:"created_at"`
 	Nis               *string   `json:"nis"`
 	StudentName       string    `json:"student_name"`
+	IncidentClassID   *int64    `json:"incident_class_id"`
+	IncidentGrade     *int16    `json:"incident_grade"`
 	NamaKelas         *string   `json:"nama_kelas"`
 	ViolationCode     string    `json:"violation_code"`
 	ViolationName     string    `json:"violation_name"`
@@ -567,11 +617,35 @@ func (q *Queries) GetStudentViolationByID(ctx context.Context, arg GetStudentVio
 		&i.CreatedAt,
 		&i.Nis,
 		&i.StudentName,
+		&i.IncidentClassID,
+		&i.IncidentGrade,
 		&i.NamaKelas,
 		&i.ViolationCode,
 		&i.ViolationName,
 		&i.ViolationCategory,
 	)
+	return i, err
+}
+
+const getSummonsByRequest = `-- name: GetSummonsByRequest :one
+SELECT id, request_hash FROM parent_summons
+WHERE school_id = $1 AND request_key = $2
+`
+
+type GetSummonsByRequestParams struct {
+	SchoolID   int64   `json:"school_id"`
+	RequestKey *string `json:"request_key"`
+}
+
+type GetSummonsByRequestRow struct {
+	ID          int64   `json:"id"`
+	RequestHash *string `json:"request_hash"`
+}
+
+func (q *Queries) GetSummonsByRequest(ctx context.Context, arg GetSummonsByRequestParams) (GetSummonsByRequestRow, error) {
+	row := q.db.QueryRow(ctx, getSummonsByRequest, arg.SchoolID, arg.RequestKey)
+	var i GetSummonsByRequestRow
+	err := row.Scan(&i.ID, &i.RequestHash)
 	return i, err
 }
 
@@ -797,9 +871,21 @@ func (q *Queries) ListDisciplineInspections(ctx context.Context, arg ListDiscipl
 const listParentSummons = `-- name: ListParentSummons :many
 SELECT ps.id, ps.school_id, ps.student_id, ps.created_by, ps.nomor_surat, ps.tanggal_surat, ps.jadwal_pertemuan,
        ps.ruangan, ps.alasan, ps.nama_ortu, ps.no_hp_ortu, ps.status, ps.sent_at, ps.completed_at, ps.catatan_hasil, ps.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name,
+       s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS created_by_name, st.nip AS creator_nip,
+       sch.nama AS school_name, sch.npsn AS school_npsn, sch.time_zone AS school_timezone,
+       COALESCE(head.principal_name, '')::varchar AS principal_name, COALESCE(head.principal_nip, '')::varchar AS principal_nip,
        COALESCE((SELECT SUM(sv.poin) FROM discipline_scoped_violations sv WHERE sv.student_id = ps.student_id AND sv.school_id = ps.school_id), 0)::bigint AS total_points
 FROM parent_summons ps
+JOIN schools sch ON sch.id = ps.school_id
+LEFT JOIN LATERAL (
+    SELECT MIN(pr.nama)::varchar AS principal_name, MIN(pr.nip)::varchar AS principal_nip
+    FROM staff pr
+    JOIN users u ON u.id = pr.user_id
+    JOIN user_roles ur ON ur.user_id = u.id
+    JOIN roles role ON role.id = ur.role_id AND role.kode = 'kepala_sekolah'
+    WHERE u.school_id = ps.school_id AND u.is_active AND pr.is_active
+    HAVING COUNT(*) = 1
+) head ON true
 JOIN students s ON s.id = ps.student_id
 JOIN discipline_school_students ds ON ds.student_id = s.id AND ds.school_id = ps.school_id
 LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
@@ -841,6 +927,12 @@ type ListParentSummonsRow struct {
 	StudentName     string             `json:"student_name"`
 	NamaKelas       *string            `json:"nama_kelas"`
 	CreatedByName   *string            `json:"created_by_name"`
+	CreatorNip      *string            `json:"creator_nip"`
+	SchoolName      string             `json:"school_name"`
+	SchoolNpsn      string             `json:"school_npsn"`
+	SchoolTimezone  string             `json:"school_timezone"`
+	PrincipalName   string             `json:"principal_name"`
+	PrincipalNip    string             `json:"principal_nip"`
 	TotalPoints     int64              `json:"total_points"`
 }
 
@@ -874,6 +966,12 @@ func (q *Queries) ListParentSummons(ctx context.Context, arg ListParentSummonsPa
 			&i.StudentName,
 			&i.NamaKelas,
 			&i.CreatedByName,
+			&i.CreatorNip,
+			&i.SchoolName,
+			&i.SchoolNpsn,
+			&i.SchoolTimezone,
+			&i.PrincipalName,
+			&i.PrincipalNip,
 			&i.TotalPoints,
 		); err != nil {
 			return nil, err
@@ -947,7 +1045,7 @@ func (q *Queries) ListSchoolStudents(ctx context.Context, arg ListSchoolStudents
 
 const listStudentViolations = `-- name: ListStudentViolations :many
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas,
+       s.nis, s.nama AS student_name, c.id AS incident_class_id, c.tingkat AS incident_grade, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
 FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
@@ -983,6 +1081,8 @@ type ListStudentViolationsRow struct {
 	CreatedAt         time.Time `json:"created_at"`
 	Nis               *string   `json:"nis"`
 	StudentName       string    `json:"student_name"`
+	IncidentClassID   *int64    `json:"incident_class_id"`
+	IncidentGrade     *int16    `json:"incident_grade"`
 	NamaKelas         *string   `json:"nama_kelas"`
 	ViolationCode     string    `json:"violation_code"`
 	ViolationName     string    `json:"violation_name"`
@@ -1016,6 +1116,8 @@ func (q *Queries) ListStudentViolations(ctx context.Context, arg ListStudentViol
 			&i.CreatedAt,
 			&i.Nis,
 			&i.StudentName,
+			&i.IncidentClassID,
+			&i.IncidentGrade,
 			&i.NamaKelas,
 			&i.ViolationCode,
 			&i.ViolationName,
@@ -1143,7 +1245,7 @@ func (q *Queries) ListViolationTypes(ctx context.Context, arg ListViolationTypes
 
 const listViolationsByInspectionIDs = `-- name: ListViolationsByInspectionIDs :many
 SELECT sv.id, sv.school_id, sv.inspection_id, sv.student_id, sv.violation_type_id, sv.poin, sv.keterangan, sv.tindak_lanjut, sv.tanggal, sv.created_at,
-       s.nis, s.nama AS student_name, c.nama_kelas,
+       s.nis, s.nama AS student_name, c.id AS incident_class_id, c.tingkat AS incident_grade, c.nama_kelas,
        vt.kode AS violation_code, vt.nama AS violation_name, vt.kategori AS violation_category
 FROM discipline_scoped_violations sv
 JOIN students s ON s.id = sv.student_id
@@ -1173,6 +1275,8 @@ type ListViolationsByInspectionIDsRow struct {
 	CreatedAt         time.Time `json:"created_at"`
 	Nis               *string   `json:"nis"`
 	StudentName       string    `json:"student_name"`
+	IncidentClassID   int64     `json:"incident_class_id"`
+	IncidentGrade     int16     `json:"incident_grade"`
 	NamaKelas         string    `json:"nama_kelas"`
 	ViolationCode     string    `json:"violation_code"`
 	ViolationName     string    `json:"violation_name"`
@@ -1201,6 +1305,8 @@ func (q *Queries) ListViolationsByInspectionIDs(ctx context.Context, arg ListVio
 			&i.CreatedAt,
 			&i.Nis,
 			&i.StudentName,
+			&i.IncidentClassID,
+			&i.IncidentGrade,
 			&i.NamaKelas,
 			&i.ViolationCode,
 			&i.ViolationName,
@@ -1496,20 +1602,18 @@ func (q *Queries) UpdateDisciplineInspection(ctx context.Context, arg UpdateDisc
 
 const updateParentSummons = `-- name: UpdateParentSummons :one
 UPDATE parent_summons
-SET nomor_surat = $1,
-    tanggal_surat = $2,
-    jadwal_pertemuan = $3,
-    ruangan = $4,
-    alasan = $5,
-    nama_ortu = $6,
-    no_hp_ortu = $7,
-    catatan_hasil = $8
-WHERE id = $9 AND school_id = $10
+SET tanggal_surat = $1,
+    jadwal_pertemuan = $2,
+    ruangan = $3,
+    alasan = $4,
+    nama_ortu = $5,
+    no_hp_ortu = $6,
+    catatan_hasil = $7
+WHERE id = $8 AND school_id = $9
 RETURNING id
 `
 
 type UpdateParentSummonsParams struct {
-	NomorSurat      string    `json:"nomor_surat"`
 	TanggalSurat    time.Time `json:"tanggal_surat"`
 	JadwalPertemuan time.Time `json:"jadwal_pertemuan"`
 	Ruangan         string    `json:"ruangan"`
@@ -1523,7 +1627,6 @@ type UpdateParentSummonsParams struct {
 
 func (q *Queries) UpdateParentSummons(ctx context.Context, arg UpdateParentSummonsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, updateParentSummons,
-		arg.NomorSurat,
 		arg.TanggalSurat,
 		arg.JadwalPertemuan,
 		arg.Ruangan,
