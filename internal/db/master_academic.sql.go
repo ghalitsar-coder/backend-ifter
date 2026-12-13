@@ -260,6 +260,27 @@ func (q *Queries) MasterAcademicYearByID(ctx context.Context, arg MasterAcademic
 	return i, err
 }
 
+const masterAssignmentTeacher = `-- name: MasterAssignmentTeacher :one
+SELECT cs.teacher_id FROM class_subjects cs
+JOIN classes c ON c.id = cs.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE cs.class_id = $1 AND cs.subject_id = $2
+  AND ay.school_id = $3
+`
+
+type MasterAssignmentTeacherParams struct {
+	ClassID   int64 `json:"class_id"`
+	SubjectID int64 `json:"subject_id"`
+	SchoolID  int64 `json:"school_id"`
+}
+
+func (q *Queries) MasterAssignmentTeacher(ctx context.Context, arg MasterAssignmentTeacherParams) (int64, error) {
+	row := q.db.QueryRow(ctx, masterAssignmentTeacher, arg.ClassID, arg.SubjectID, arg.SchoolID)
+	var teacher_id int64
+	err := row.Scan(&teacher_id)
+	return teacher_id, err
+}
+
 const masterClassByID = `-- name: MasterClassByID :one
 SELECT c.id, c.academic_year_id, c.wali_kelas_id, c.nama_kelas, c.tingkat, c.is_active, c.created_at FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
 WHERE c.id = $1 AND ay.school_id = $2 AND NOT ay.is_demo

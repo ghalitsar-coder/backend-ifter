@@ -106,6 +106,41 @@ func (q *Queries) FindUserForLogin(ctx context.Context, username string) (FindUs
 	return i, err
 }
 
+const getDashboardProfile = `-- name: GetDashboardProfile :one
+SELECT COALESCE(NULLIF(st.nama,''), u.username)::text AS display_name,
+       sc.nama AS school_name,
+       COALESCE(ay.nama || ' ' || ay.semester, '')::text AS academic_period,
+       sc.time_zone
+FROM users u JOIN schools sc ON sc.id = u.school_id
+LEFT JOIN staff st ON st.user_id = u.id
+LEFT JOIN academic_years ay ON ay.school_id = sc.id AND ay.is_active AND NOT ay.is_demo
+WHERE u.id = $1 AND u.school_id = $2 AND u.is_active
+`
+
+type GetDashboardProfileParams struct {
+	UserID   int64 `json:"user_id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+type GetDashboardProfileRow struct {
+	DisplayName    string `json:"display_name"`
+	SchoolName     string `json:"school_name"`
+	AcademicPeriod string `json:"academic_period"`
+	TimeZone       string `json:"time_zone"`
+}
+
+func (q *Queries) GetDashboardProfile(ctx context.Context, arg GetDashboardProfileParams) (GetDashboardProfileRow, error) {
+	row := q.db.QueryRow(ctx, getDashboardProfile, arg.UserID, arg.SchoolID)
+	var i GetDashboardProfileRow
+	err := row.Scan(
+		&i.DisplayName,
+		&i.SchoolName,
+		&i.AcademicPeriod,
+		&i.TimeZone,
+	)
+	return i, err
+}
+
 const resetUserPassword = `-- name: ResetUserPassword :one
 UPDATE users u
 SET password_hash = $1

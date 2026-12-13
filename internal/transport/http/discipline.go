@@ -530,11 +530,12 @@ func (h *disciplineHandler) CreateCounselingRecord(c *gin.Context) {
 }
 
 type updateCounselingRequest struct {
-	Tanggal      string  `json:"tanggal" binding:"required"`
-	Topik        string  `json:"topik" binding:"required"`
-	Catatan      *string `json:"catatan"`
-	TindakLanjut *string `json:"tindak_lanjut"`
-	Status       string  `json:"status" binding:"required"`
+	ExpectedRevision int64   `json:"expected_revision" binding:"min=1"`
+	Tanggal          string  `json:"tanggal" binding:"required"`
+	Topik            string  `json:"topik" binding:"required"`
+	Catatan          *string `json:"catatan"`
+	TindakLanjut     *string `json:"tindak_lanjut"`
+	Status           string  `json:"status" binding:"required"`
 }
 
 func (h *disciplineHandler) UpdateCounselingRecord(c *gin.Context) {
@@ -552,11 +553,12 @@ func (h *disciplineHandler) UpdateCounselingRecord(c *gin.Context) {
 		return
 	}
 	updated, err := h.service.UpdateCounselingRecord(c.Request.Context(), actor, id, discipline.UpdateCounselingInput{
-		Tanggal:      req.Tanggal,
-		Topik:        req.Topik,
-		Catatan:      req.Catatan,
-		TindakLanjut: req.TindakLanjut,
-		Status:       req.Status,
+		ExpectedRevision: req.ExpectedRevision,
+		Tanggal:          req.Tanggal,
+		Topik:            req.Topik,
+		Catatan:          req.Catatan,
+		TindakLanjut:     req.TindakLanjut,
+		Status:           req.Status,
 	})
 	if err != nil {
 		h.writeError(c, err)
@@ -574,7 +576,12 @@ func (h *disciplineHandler) DeleteCounselingRecord(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.service.DeleteCounselingRecord(c.Request.Context(), actor, id); err != nil {
+	revision, err := strconv.ParseInt(c.Query("expected_revision"), 10, 64)
+	if err != nil || revision < 1 {
+		response.Error(c, 422, "invalid_request", "expected_revision is required")
+		return
+	}
+	if err := h.service.DeleteCounselingRecord(c.Request.Context(), actor, id, revision); err != nil {
 		h.writeError(c, err)
 		return
 	}

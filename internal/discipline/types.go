@@ -191,6 +191,7 @@ type WatchlistStudent struct {
 }
 
 type CounselingRecord struct {
+	Revision      int64     `json:"revision"`
 	ID            int64     `json:"id"`
 	SchoolID      int64     `json:"school_id"`
 	StudentID     int64     `json:"student_id"`
@@ -217,11 +218,12 @@ type CreateCounselingInput struct {
 }
 
 type UpdateCounselingInput struct {
-	Tanggal      string  `json:"tanggal"`
-	Topik        string  `json:"topik"`
-	Catatan      *string `json:"catatan"`
-	TindakLanjut *string `json:"tindak_lanjut"`
-	Status       string  `json:"status"`
+	ExpectedRevision int64   `json:"expected_revision"`
+	Tanggal          string  `json:"tanggal"`
+	Topik            string  `json:"topik"`
+	Catatan          *string `json:"catatan"`
+	TindakLanjut     *string `json:"tindak_lanjut"`
+	Status           string  `json:"status"`
 }
 
 type ListCounselingFilter struct {

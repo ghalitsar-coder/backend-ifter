@@ -205,16 +205,17 @@ func (q *Queries) CreateViolationType(ctx context.Context, arg CreateViolationTy
 
 const deleteCounselingRecord = `-- name: DeleteCounselingRecord :execrows
 DELETE FROM counseling_records
-WHERE id = $1 AND school_id = $2
+WHERE id = $1 AND school_id = $2 AND revision = $3
 `
 
 type DeleteCounselingRecordParams struct {
-	ID       int64 `json:"id"`
-	SchoolID int64 `json:"school_id"`
+	ID               int64 `json:"id"`
+	SchoolID         int64 `json:"school_id"`
+	ExpectedRevision int64 `json:"expected_revision"`
 }
 
 func (q *Queries) DeleteCounselingRecord(ctx context.Context, arg DeleteCounselingRecordParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteCounselingRecord, arg.ID, arg.SchoolID)
+	result, err := q.db.Exec(ctx, deleteCounselingRecord, arg.ID, arg.SchoolID, arg.ExpectedRevision)
 	if err != nil {
 		return 0, err
 	}
@@ -332,7 +333,7 @@ func (q *Queries) FindDisciplineInspectionByClassDate(ctx context.Context, arg F
 }
 
 const getCounselingRecord = `-- name: GetCounselingRecord :one
-SELECT cr.id, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
+SELECT cr.id, cr.revision, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS counselor_name
 FROM counseling_records cr
 JOIN students s ON s.id = cr.student_id
@@ -353,6 +354,7 @@ type GetCounselingRecordParams struct {
 
 type GetCounselingRecordRow struct {
 	ID            int64     `json:"id"`
+	Revision      int64     `json:"revision"`
 	SchoolID      int64     `json:"school_id"`
 	StudentID     int64     `json:"student_id"`
 	CounselorID   *int64    `json:"counselor_id"`
@@ -373,6 +375,7 @@ func (q *Queries) GetCounselingRecord(ctx context.Context, arg GetCounselingReco
 	var i GetCounselingRecordRow
 	err := row.Scan(
 		&i.ID,
+		&i.Revision,
 		&i.SchoolID,
 		&i.StudentID,
 		&i.CounselorID,
@@ -729,7 +732,7 @@ func (q *Queries) ListClassStudentsForInspection(ctx context.Context, arg ListCl
 }
 
 const listCounselingRecords = `-- name: ListCounselingRecords :many
-SELECT cr.id, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
+SELECT cr.id, cr.revision, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS counselor_name
 FROM counseling_records cr
 JOIN students s ON s.id = cr.student_id
@@ -754,6 +757,7 @@ type ListCounselingRecordsParams struct {
 
 type ListCounselingRecordsRow struct {
 	ID            int64     `json:"id"`
+	Revision      int64     `json:"revision"`
 	SchoolID      int64     `json:"school_id"`
 	StudentID     int64     `json:"student_id"`
 	CounselorID   *int64    `json:"counselor_id"`
@@ -780,6 +784,7 @@ func (q *Queries) ListCounselingRecords(ctx context.Context, arg ListCounselingR
 		var i ListCounselingRecordsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Revision,
 			&i.SchoolID,
 			&i.StudentID,
 			&i.CounselorID,
@@ -1527,23 +1532,24 @@ func (q *Queries) StudentInSchool(ctx context.Context, arg StudentInSchoolParams
 
 const updateCounselingRecord = `-- name: UpdateCounselingRecord :one
 UPDATE counseling_records
-SET tanggal = $1,
+SET revision = revision + 1, tanggal = $1,
     topik = $2,
     catatan = $3,
     tindak_lanjut = $4,
     status = $5
-WHERE id = $6 AND school_id = $7
+WHERE id = $6 AND school_id = $7 AND revision = $8
 RETURNING id
 `
 
 type UpdateCounselingRecordParams struct {
-	Tanggal      time.Time `json:"tanggal"`
-	Topik        string    `json:"topik"`
-	Catatan      *string   `json:"catatan"`
-	TindakLanjut *string   `json:"tindak_lanjut"`
-	Status       string    `json:"status"`
-	ID           int64     `json:"id"`
-	SchoolID     int64     `json:"school_id"`
+	Tanggal          time.Time `json:"tanggal"`
+	Topik            string    `json:"topik"`
+	Catatan          *string   `json:"catatan"`
+	TindakLanjut     *string   `json:"tindak_lanjut"`
+	Status           string    `json:"status"`
+	ID               int64     `json:"id"`
+	SchoolID         int64     `json:"school_id"`
+	ExpectedRevision int64     `json:"expected_revision"`
 }
 
 func (q *Queries) UpdateCounselingRecord(ctx context.Context, arg UpdateCounselingRecordParams) (int64, error) {
@@ -1555,6 +1561,7 @@ func (q *Queries) UpdateCounselingRecord(ctx context.Context, arg UpdateCounseli
 		arg.Status,
 		arg.ID,
 		arg.SchoolID,
+		arg.ExpectedRevision,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -1646,7 +1653,7 @@ const updateParentSummonsStatus = `-- name: UpdateParentSummonsStatus :one
 UPDATE parent_summons
 SET status = $1,
     sent_at = CASE WHEN $1::varchar = 'sent' AND sent_at IS NULL THEN now() ELSE sent_at END,
-    completed_at = CASE WHEN $1::varchar = 'completed' THEN now() ELSE completed_at END,
+    completed_at = CASE WHEN $1::varchar = 'completed' THEN COALESCE(completed_at, now()) ELSE completed_at END,
     catatan_hasil = COALESCE($2, catatan_hasil)
 WHERE id = $3 AND school_id = $4
 RETURNING id

@@ -367,3 +367,37 @@ func TestConcurrentSummonsNumbers(t *testing.T) {
 		t.Fatalf("next number: %+v %v", v, err)
 	}
 }
+
+func TestCounselingRejectsStaleEditor(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires test database")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	f := insertDisciplineFixture(t, pool)
+	svc := NewService(NewPostgresRepository(pool))
+	row, err := svc.CreateCounselingRecord(ctx, f.actor, CreateCounselingInput{StudentID: f.studentID, Tanggal: "2026-11-23", Topik: "Awal", Status: "scheduled"})
+	if err != nil || row.Revision != 1 {
+		t.Fatalf("create: %+v %v", row, err)
+	}
+	edit := UpdateCounselingInput{Tanggal: "2026-11-23", Topik: "Pertemuan", Status: "ongoing", ExpectedRevision: row.Revision}
+	saved, err := svc.UpdateCounselingRecord(ctx, f.actor, row.ID, edit)
+	if err != nil || saved.Revision != 2 {
+		t.Fatalf("save: %+v %v", saved, err)
+	}
+	edit.Topik = "Stale"
+	if _, err = svc.UpdateCounselingRecord(ctx, f.actor, row.ID, edit); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale update: %v", err)
+	}
+	if err = svc.DeleteCounselingRecord(ctx, f.actor, row.ID, row.Revision); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale delete: %v", err)
+	}
+	if err = svc.DeleteCounselingRecord(ctx, f.actor, row.ID, saved.Revision); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -118,12 +118,13 @@ func listAttendances(ctx context.Context, queries *db.Queries, sessionID, school
 	attendances := make([]Attendance, 0, len(rows))
 	for _, row := range rows {
 		attendances = append(attendances, Attendance{
-			StudentID:  row.StudentID,
-			NIS:        row.Nis,
-			Nama:       row.Nama,
-			Status:     row.Status,
-			Keterangan: row.Keterangan,
-			Revision:   row.Revision,
+			StudentID:      row.StudentID,
+			NIS:            row.Nis,
+			Nama:           row.Nama,
+			Status:         row.Status,
+			Keterangan:     row.Keterangan,
+			Revision:       row.Revision,
+			ApprovedLetter: row.ApprovedLetter,
 		})
 	}
 	return attendances, nil

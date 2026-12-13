@@ -457,6 +457,10 @@ func (q *Queries) ListHomeroomStudents(ctx context.Context, arg ListHomeroomStud
 
 const listSessionAttendances = `-- name: ListSessionAttendances :many
 SELECT st.id AS student_id, st.nis, st.nama, sa.status, sa.keterangan,
+       COALESCE((SELECT d.category FROM dispensation_requests d
+          WHERE d.school_id = ay.school_id AND d.class_id = s.class_id AND d.student_id = sr.student_id
+            AND d.status = 'approved' AND s.tanggal BETWEEN d.starts_on AND d.ends_on
+          ORDER BY d.id DESC LIMIT 1), '')::text AS approved_letter,
        COALESCE(sa.revision, 0)::bigint AS revision
 FROM attendance_session_roster sr
 JOIN students st ON st.id = sr.student_id
@@ -474,12 +478,13 @@ type ListSessionAttendancesParams struct {
 }
 
 type ListSessionAttendancesRow struct {
-	StudentID  int64   `json:"student_id"`
-	Nis        *string `json:"nis"`
-	Nama       string  `json:"nama"`
-	Status     *string `json:"status"`
-	Keterangan *string `json:"keterangan"`
-	Revision   int64   `json:"revision"`
+	StudentID      int64   `json:"student_id"`
+	Nis            *string `json:"nis"`
+	Nama           string  `json:"nama"`
+	Status         *string `json:"status"`
+	Keterangan     *string `json:"keterangan"`
+	ApprovedLetter string  `json:"approved_letter"`
+	Revision       int64   `json:"revision"`
 }
 
 // The captured roster keeps students even after they transfer or leave.
@@ -498,6 +503,7 @@ func (q *Queries) ListSessionAttendances(ctx context.Context, arg ListSessionAtt
 			&i.Nama,
 			&i.Status,
 			&i.Keterangan,
+			&i.ApprovedLetter,
 			&i.Revision,
 		); err != nil {
 			return nil, err

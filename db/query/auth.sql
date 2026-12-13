@@ -47,3 +47,13 @@ FROM schools s
 WHERE u.school_id = s.id AND s.npsn = sqlc.arg(npsn)
   AND u.username = sqlc.arg(username) AND u.is_active
 RETURNING u.id;
+
+-- name: GetDashboardProfile :one
+SELECT COALESCE(NULLIF(st.nama,''), u.username)::text AS display_name,
+       sc.nama AS school_name,
+       COALESCE(ay.nama || ' ' || ay.semester, '')::text AS academic_period,
+       sc.time_zone
+FROM users u JOIN schools sc ON sc.id = u.school_id
+LEFT JOIN staff st ON st.user_id = u.id
+LEFT JOIN academic_years ay ON ay.school_id = sc.id AND ay.is_active AND NOT ay.is_demo
+WHERE u.id = sqlc.arg(user_id) AND u.school_id = sqlc.arg(school_id) AND u.is_active;

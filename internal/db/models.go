@@ -76,6 +76,7 @@ type CounselingRecord struct {
 	TindakLanjut *string   `json:"tindak_lanjut"`
 	Status       string    `json:"status"`
 	CreatedAt    time.Time `json:"created_at"`
+	Revision     int64     `json:"revision"`
 }
 
 type DisciplineInspection struct {

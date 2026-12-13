@@ -10,7 +10,15 @@ import (
 	"github.com/google/uuid"
 )
 
+type DashboardProfile struct {
+	Name     string `json:"name"`
+	School   string `json:"school"`
+	Period   string `json:"period"`
+	TimeZone string `json:"time_zone"`
+}
+
 type SessionRepository interface {
+	DashboardProfile(ctx context.Context, userID, schoolID int64) (DashboardProfile, error)
 	FindSessionRoles(ctx context.Context, userID, schoolID, authVersion int64, tokenID uuid.UUID) ([]string, error)
 	RevokeSessionToken(ctx context.Context, tokenID uuid.UUID, expiresAt time.Time) error
 }
@@ -58,4 +66,12 @@ func (s *SessionService) Revoke(ctx context.Context, claims *Claims) error {
 		return fmt.Errorf("revoke session token: %w", err)
 	}
 	return nil
+}
+
+func (s *SessionService) DashboardProfile(ctx context.Context, claims *Claims) (DashboardProfile, error) {
+	id, err := strconv.ParseInt(claims.Subject, 10, 64)
+	if err != nil || id < 1 {
+		return DashboardProfile{}, ErrInvalidToken
+	}
+	return s.repo.DashboardProfile(ctx, id, claims.SchoolID)
 }

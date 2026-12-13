@@ -658,7 +658,7 @@ func (routeDisciplineRepository) CreateCounselingRecord(_ context.Context, schoo
 func (routeDisciplineRepository) UpdateCounselingRecord(_ context.Context, schoolID, id int64, in discipline.UpdateCounselingInput, _ time.Time) (discipline.CounselingRecord, error) {
 	return discipline.CounselingRecord{ID: id, SchoolID: schoolID, Topik: in.Topik, Status: in.Status}, nil
 }
-func (routeDisciplineRepository) DeleteCounselingRecord(context.Context, int64, int64) error {
+func (routeDisciplineRepository) DeleteCounselingRecord(context.Context, int64, int64, int64) error {
 	return nil
 }
 func (routeDisciplineRepository) ListParentSummons(context.Context, int64, discipline.ListSummonsFilter) ([]discipline.ParentSummons, error) {
@@ -713,7 +713,7 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 	inspectionBody := `{"class_id":1,"tanggal":"2026-11-22","jumlah_diperiksa":25,"violations":[]}`
 	updateInspectionBody := `{"tanggal":"2026-11-22","jumlah_diperiksa":26}`
 	followupBody := `{"tindak_lanjut":"Pembinaan"}`
-	counselingBody := `{"student_id":1,"tanggal":"2026-11-22","topik":"Pembinaan","status":"scheduled"}`
+	counselingBody := `{"expected_revision":1,"student_id":1,"tanggal":"2026-11-22","topik":"Pembinaan","status":"scheduled"}`
 	summonsBody := `{"student_id":1,"nomor_surat":"003/SD-BA/KESISWAAN/XI/2026","tanggal_surat":"2026-11-22","jadwal_pertemuan":"2026-11-25T09:00","ruangan":"Ruang BK","alasan":"Konseling"}`
 	summonsStatusBody := `{"status":"sent"}`
 
@@ -753,7 +753,7 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 			{http.MethodGet, "/v1/discipline/counseling", ""},
 			{http.MethodPost, "/v1/discipline/counseling", counselingBody},
 			{http.MethodPut, "/v1/discipline/counseling/1", counselingBody},
-			{http.MethodDelete, "/v1/discipline/counseling/1", ""},
+			{http.MethodDelete, "/v1/discipline/counseling/1?expected_revision=1", ""},
 			{http.MethodGet, "/v1/discipline/summons", ""},
 			{http.MethodPost, "/v1/discipline/summons", summonsBody},
 			{http.MethodPut, "/v1/discipline/summons/1", summonsBody},
@@ -795,7 +795,7 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 		{http.MethodGet, "/v1/discipline/counseling", "", http.StatusOK},
 		{http.MethodPost, "/v1/discipline/counseling", counselingBody, http.StatusCreated},
 		{http.MethodPut, "/v1/discipline/counseling/1", counselingBody, http.StatusOK},
-		{http.MethodDelete, "/v1/discipline/counseling/1", "", http.StatusOK},
+		{http.MethodDelete, "/v1/discipline/counseling/1?expected_revision=1", "", http.StatusOK},
 		{http.MethodGet, "/v1/discipline/summons", "", http.StatusOK},
 		{http.MethodPost, "/v1/discipline/summons", summonsBody, http.StatusCreated},
 		{http.MethodPut, "/v1/discipline/summons/1", summonsBody, http.StatusOK},
@@ -885,4 +885,8 @@ func TestTeacherAttendanceSourceRoute(t *testing.T) {
 			t.Errorf("%s %q: status %d, want %d: %s", tc.role, tc.query, rec.Code, tc.status, rec.Body.String())
 		}
 	}
+}
+
+func (*routerSessionRepository) DashboardProfile(context.Context, int64, int64) (auth.DashboardProfile, error) {
+	return auth.DashboardProfile{}, nil
 }

@@ -135,11 +135,11 @@ func (s *AcademicService) CreateClass(ctx context.Context, schoolID int64, in Cl
 	return s.repo.CreateClass(ctx, schoolID, in)
 }
 
-func (s *AcademicService) SetHomeroom(ctx context.Context, schoolID, classID int64, staffID *int64) (Class, error) {
+func (s *AcademicService) SetHomeroom(ctx context.Context, schoolID, classID int64, staffID *int64, onlyIfEmpty bool) (Class, error) {
 	if schoolID <= 0 || classID <= 0 || (staffID != nil && *staffID <= 0) {
 		return Class{}, ErrInvalidInput
 	}
-	return s.repo.SetHomeroom(ctx, schoolID, classID, staffID)
+	return s.repo.SetHomeroom(ctx, schoolID, classID, staffID, onlyIfEmpty)
 }
 
 func (s *AcademicService) CreateSubject(ctx context.Context, schoolID int64, in SubjectInput) (Subject, error) {
@@ -151,11 +151,11 @@ func (s *AcademicService) CreateSubject(ctx context.Context, schoolID int64, in 
 	return s.repo.CreateSubject(ctx, schoolID, in)
 }
 
-func (s *AcademicService) AssignSubject(ctx context.Context, schoolID, classID, subjectID, teacherID int64) (SubjectAssignment, error) {
+func (s *AcademicService) AssignSubject(ctx context.Context, schoolID, classID, subjectID, teacherID int64, onlyIfEmpty bool) (SubjectAssignment, error) {
 	if schoolID <= 0 || classID <= 0 || subjectID <= 0 || teacherID <= 0 {
 		return SubjectAssignment{}, ErrInvalidInput
 	}
-	return s.repo.AssignSubject(ctx, schoolID, classID, subjectID, teacherID)
+	return s.repo.AssignSubject(ctx, schoolID, classID, subjectID, teacherID, onlyIfEmpty)
 }
 
 func (s *AcademicService) CreateHoliday(ctx context.Context, schoolID int64, in HolidayInput) (Holiday, error) {

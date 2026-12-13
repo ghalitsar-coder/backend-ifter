@@ -67,12 +67,13 @@ type Session struct {
 // Attendance is one student's row inside a session. Status is nil until the
 // teacher records it.
 type Attendance struct {
-	StudentID  int64   `json:"student_id"`
-	NIS        *string `json:"nis"`
-	Nama       string  `json:"nama"`
-	Status     *string `json:"status"`
-	Keterangan *string `json:"keterangan"`
-	Revision   int64   `json:"revision"`
+	ApprovedLetter string  `json:"approved_letter,omitempty"`
+	StudentID      int64   `json:"student_id"`
+	NIS            *string `json:"nis"`
+	Nama           string  `json:"nama"`
+	Status         *string `json:"status"`
+	Keterangan     *string `json:"keterangan"`
+	Revision       int64   `json:"revision"`
 }
 
 type SessionDetail struct {

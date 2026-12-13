@@ -89,3 +89,7 @@ func TestSessionRejectsVersionChangeAndReportsStoreFailure(t *testing.T) {
 		t.Fatalf("Revoke(offline) error = %v, want store failure", err)
 	}
 }
+
+func (*sessionTestRepository) DashboardProfile(context.Context, int64, int64) (DashboardProfile, error) {
+	return DashboardProfile{}, nil
+}

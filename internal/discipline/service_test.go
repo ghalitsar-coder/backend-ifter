@@ -174,7 +174,7 @@ func (f *fakeDisciplineRepo) UpdateCounselingRecord(_ context.Context, schoolID,
 	return CounselingRecord{ID: id, SchoolID: schoolID, Topik: in.Topik, Status: in.Status}, nil
 }
 
-func (f *fakeDisciplineRepo) DeleteCounselingRecord(context.Context, int64, int64) error {
+func (f *fakeDisciplineRepo) DeleteCounselingRecord(context.Context, int64, int64, int64) error {
 	return nil
 }
 

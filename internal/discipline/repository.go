@@ -47,7 +47,7 @@ type Repository interface {
 	ListCounselingRecords(ctx context.Context, schoolID int64, filter ListCounselingFilter) ([]CounselingRecord, error)
 	CreateCounselingRecord(ctx context.Context, schoolID int64, counselorID *int64, in CreateCounselingInput, tanggal time.Time) (CounselingRecord, error)
 	UpdateCounselingRecord(ctx context.Context, schoolID, id int64, in UpdateCounselingInput, tanggal time.Time) (CounselingRecord, error)
-	DeleteCounselingRecord(ctx context.Context, schoolID, id int64) error
+	DeleteCounselingRecord(ctx context.Context, schoolID, id, expectedRevision int64) error
 
 	ListParentSummons(ctx context.Context, schoolID int64, filter ListSummonsFilter) ([]ParentSummons, error)
 	CreateParentSummons(ctx context.Context, schoolID int64, createdBy *int64, in CreateParentSummonsInput, tanggalSurat, jadwal time.Time) (ParentSummons, error)
@@ -790,6 +790,7 @@ func mapCounselingRow(row db.GetCounselingRecordRow) CounselingRecord {
 		StudentName:   row.StudentName,
 		NamaKelas:     row.NamaKelas,
 		CounselorName: row.CounselorName,
+		Revision:      row.Revision,
 	}
 }
 
@@ -819,6 +820,7 @@ func (r *PostgresRepository) ListCounselingRecords(ctx context.Context, schoolID
 			StudentName:   row.StudentName,
 			NamaKelas:     row.NamaKelas,
 			CounselorName: row.CounselorName,
+			Revision:      row.Revision,
 		})
 	}
 	return res, nil
@@ -848,35 +850,43 @@ func (r *PostgresRepository) CreateCounselingRecord(ctx context.Context, schoolI
 }
 
 func (r *PostgresRepository) UpdateCounselingRecord(ctx context.Context, schoolID, id int64, in UpdateCounselingInput, tanggal time.Time) (CounselingRecord, error) {
-	updatedID, err := r.queries.UpdateCounselingRecord(ctx, db.UpdateCounselingRecordParams{
-		Tanggal:      tanggal,
-		Topik:        in.Topik,
-		Catatan:      in.Catatan,
-		TindakLanjut: in.TindakLanjut,
-		Status:       in.Status,
-		ID:           id,
-		SchoolID:     schoolID,
+	var row db.GetCounselingRecordRow
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		q := r.queries.WithTx(tx)
+		_, err := q.UpdateCounselingRecord(ctx, db.UpdateCounselingRecordParams{
+			Tanggal: tanggal, Topik: in.Topik, Catatan: in.Catatan, TindakLanjut: in.TindakLanjut,
+			Status: in.Status, ID: id, SchoolID: schoolID, ExpectedRevision: in.ExpectedRevision,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return counselingConflict(ctx, q, schoolID, id)
+		}
+		if err != nil {
+			return err
+		}
+		row, err = q.GetCounselingRecord(ctx, db.GetCounselingRecordParams{ID: id, SchoolID: schoolID})
+		return err
 	})
-	if err != nil {
-		return CounselingRecord{}, mapPGError(err)
-	}
-	row, err := r.queries.GetCounselingRecord(ctx, db.GetCounselingRecordParams{ID: updatedID, SchoolID: schoolID})
 	if err != nil {
 		return CounselingRecord{}, mapPGError(err)
 	}
 	return mapCounselingRow(row), nil
 }
 
-func (r *PostgresRepository) DeleteCounselingRecord(ctx context.Context, schoolID, id int64) error {
-	affected, err := r.queries.DeleteCounselingRecord(ctx, db.DeleteCounselingRecordParams{
-		ID:       id,
-		SchoolID: schoolID,
-	})
+func counselingConflict(ctx context.Context, q *db.Queries, schoolID, id int64) error {
+	_, err := q.GetCounselingRecord(ctx, db.GetCounselingRecordParams{ID: id, SchoolID: schoolID})
+	if err != nil {
+		return mapPGError(err)
+	}
+	return ErrConflict
+}
+
+func (r *PostgresRepository) DeleteCounselingRecord(ctx context.Context, schoolID, id, expectedRevision int64) error {
+	affected, err := r.queries.DeleteCounselingRecord(ctx, db.DeleteCounselingRecordParams{ID: id, SchoolID: schoolID, ExpectedRevision: expectedRevision})
 	if err != nil {
 		return mapPGError(err)
 	}
 	if affected == 0 {
-		return ErrNotFound
+		return counselingConflict(ctx, r.queries, schoolID, id)
 	}
 	return nil
 }

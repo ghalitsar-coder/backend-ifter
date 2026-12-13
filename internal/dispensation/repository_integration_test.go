@@ -3,10 +3,12 @@ package dispensation
 import (
 	"context"
 	"errors"
+	"github.com/ghalitsar-coder/backend-ifter/internal/attendance"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestLetterLifecycleOnEnrolledStudent(t *testing.T) {
@@ -19,7 +21,7 @@ func TestLetterLifecycleOnEnrolledStudent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	svc := NewService(NewPostgresRepository(pool))
 	tu := Actor{SchoolID: 1, UserID: 2, Roles: []string{"tu"}}
 	wali := Actor{SchoolID: 1, UserID: 1, Roles: []string{"guru"}}
@@ -56,6 +58,47 @@ func TestLetterLifecycleOnEnrolledStudent(t *testing.T) {
 			t.Fatal("unauthorized attachment", err)
 		}
 	}
+	roster := attendance.NewPostgresRepository(pool)
+	checkLetter := func(date, want string) {
+		t.Helper()
+		dateValue, err := time.Parse(time.DateOnly, date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := roster.CreateSession(ctx, 1, 1, 1, nil, dateValue)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM attendance_sessions WHERE id=$1", session.ID) })
+		rows, err := roster.ListAttendances(ctx, session.ID, 1)
+		if err != nil || len(rows) == 0 {
+			t.Fatalf("roster: %v", err)
+		}
+		found := false
+		for _, r := range rows {
+			expected := ""
+			if r.StudentID == 1 {
+				expected = want
+				found = true
+			}
+			if r.ApprovedLetter != expected || r.Status != nil {
+				t.Fatalf("unexpected roster indicator: %+v", r)
+			}
+		}
+		schoolView, err := attendance.NewService(roster).GetSession(ctx, attendance.Actor{UserID: 2, SchoolID: 1, ReadSchool: true}, session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, student := range schoolView.Attendances {
+			if student.ApprovedLetter != "" {
+				t.Fatal("school-wide roster exposed letter")
+			}
+		}
+		if !found {
+			t.Fatal("missing student")
+		}
+	}
+	checkLetter(in.StartsOn, "")
 	decision := Decision{Status: "approved"}
 	if _, err := svc.Decide(ctx, tu, row.ID, decision); !errors.Is(err, ErrForbidden) {
 		t.Fatal("TU approved letter", err)
@@ -74,6 +117,8 @@ func TestLetterLifecycleOnEnrolledStudent(t *testing.T) {
 	if _, err := svc.Decide(ctx, wali, row.ID, Decision{Status: "rejected", Reason: "late"}); !errors.Is(err, ErrConflict) {
 		t.Fatal("terminal decision changed", err)
 	}
+	checkLetter(in.EndsOn, "sakit")
+	checkLetter("2026-08-21", "")
 	fresh := NewService(NewPostgresRepository(pool))
 	records, err := fresh.ListReview(ctx, wali, "approved", nil)
 	if err != nil || len(records.Items) == 0 || records.Items[0].ID != row.ID {

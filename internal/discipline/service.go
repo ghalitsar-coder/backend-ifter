@@ -416,6 +416,9 @@ func (s *Service) UpdateCounselingRecord(ctx context.Context, actor Actor, id in
 	if id <= 0 {
 		return CounselingRecord{}, ErrNotFound
 	}
+	if in.ExpectedRevision < 1 {
+		return CounselingRecord{}, ErrInvalidPayload
+	}
 	in.Topik = strings.TrimSpace(in.Topik)
 	if in.Topik == "" {
 		return CounselingRecord{}, ErrInvalidPayload
@@ -430,14 +433,17 @@ func (s *Service) UpdateCounselingRecord(ctx context.Context, actor Actor, id in
 	return s.repo.UpdateCounselingRecord(ctx, actor.SchoolID, id, in, tanggal.Time())
 }
 
-func (s *Service) DeleteCounselingRecord(ctx context.Context, actor Actor, id int64) error {
+func (s *Service) DeleteCounselingRecord(ctx context.Context, actor Actor, id, expectedRevision int64) error {
 	if err := s.authorize(actor); err != nil {
 		return err
 	}
 	if id <= 0 {
 		return ErrNotFound
 	}
-	return s.repo.DeleteCounselingRecord(ctx, actor.SchoolID, id)
+	if expectedRevision < 1 {
+		return ErrInvalidPayload
+	}
+	return s.repo.DeleteCounselingRecord(ctx, actor.SchoolID, id, expectedRevision)
 }
 
 func (s *Service) ListParentSummons(ctx context.Context, actor Actor, filter ListSummonsFilter) ([]ParentSummons, error) {

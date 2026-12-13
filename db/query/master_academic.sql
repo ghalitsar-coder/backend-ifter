@@ -108,3 +108,10 @@ SELECT ay.id, sqlc.arg(tanggal)::date, sqlc.arg(keterangan)::varchar, sqlc.arg(j
 FROM academic_years ay WHERE ay.id = sqlc.arg(academic_year_id) AND ay.school_id = sqlc.arg(school_id) AND NOT ay.is_demo
   AND sqlc.arg(tanggal) BETWEEN ay.tgl_mulai AND ay.tgl_selesai
 RETURNING *;
+
+-- name: MasterAssignmentTeacher :one
+SELECT cs.teacher_id FROM class_subjects cs
+JOIN classes c ON c.id = cs.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE cs.class_id = sqlc.arg(class_id) AND cs.subject_id = sqlc.arg(subject_id)
+  AND ay.school_id = sqlc.arg(school_id);

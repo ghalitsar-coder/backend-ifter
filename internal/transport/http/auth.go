@@ -25,7 +25,16 @@ func newAuthHandler(service *auth.LoginService, sessions *auth.SessionService, l
 func (h *authHandler) Session(c *gin.Context) {
 	claims, _ := middleware.CurrentClaims(c)
 	c.Header("Cache-Control", "no-store")
-	response.JSON(c, http.StatusOK, gin.H{"roles": claims.Roles})
+	if c.Query("profile") != "1" {
+		response.JSON(c, http.StatusOK, gin.H{"roles": claims.Roles})
+		return
+	}
+	profile, err := h.sessions.DashboardProfile(c.Request.Context(), claims)
+	if err != nil {
+		response.Error(c, http.StatusServiceUnavailable, "profile_unavailable", "profile unavailable")
+		return
+	}
+	response.JSON(c, http.StatusOK, gin.H{"roles": claims.Roles, "profile": profile})
 }
 
 func (h *authHandler) Logout(c *gin.Context) {

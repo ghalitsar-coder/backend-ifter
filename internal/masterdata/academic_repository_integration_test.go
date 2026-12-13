@@ -113,16 +113,16 @@ func TestPostgresAcademicMasterPersistsScopedSetup(t *testing.T) {
 	inactiveTeacher := seedAcademicTeacher(t, pool, first, "guru", false)
 	nonTeacher := seedAcademicTeacher(t, pool, first, "tu", true)
 	foreignTeacher := seedAcademicTeacher(t, pool, second, "guru", true)
-	assignedClass, err := svc.SetHomeroom(ctx, first, class.ID, &teacher)
+	assignedClass, err := svc.SetHomeroom(ctx, first, class.ID, &teacher, false)
 	if err != nil || assignedClass.WaliKelasID == nil || *assignedClass.WaliKelasID != teacher {
 		t.Fatalf("assign homeroom: %+v, %v", assignedClass, err)
 	}
 	for _, staffID := range []int64{inactiveTeacher, nonTeacher, foreignTeacher} {
-		if _, err := svc.SetHomeroom(ctx, first, class.ID, &staffID); !errors.Is(err, ErrInvalidRelation) {
+		if _, err := svc.SetHomeroom(ctx, first, class.ID, &staffID, false); !errors.Is(err, ErrInvalidRelation) {
 			t.Fatalf("accepted ineligible homeroom staff %d: %v", staffID, err)
 		}
 	}
-	if _, err := svc.SetHomeroom(ctx, second, class.ID, nil); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.SetHomeroom(ctx, second, class.ID, nil, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("changed other school homeroom: %v", err)
 	}
 	subjectInput := SubjectInput{Kode: "BDX-1", Nama: "Coding"}
@@ -137,20 +137,30 @@ func TestPostgresAcademicMasterPersistsScopedSetup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same subject code in another school: %v", err)
 	}
-	if _, err := svc.AssignSubject(ctx, first, class.ID, foreignSubject.ID, teacher); !errors.Is(err, ErrInvalidRelation) {
+	if _, err := svc.AssignSubject(ctx, first, class.ID, foreignSubject.ID, teacher, false); !errors.Is(err, ErrInvalidRelation) {
 		t.Fatalf("assigned foreign subject: %v", err)
 	}
-	if _, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, foreignTeacher); !errors.Is(err, ErrInvalidRelation) {
+	if _, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, foreignTeacher, false); !errors.Is(err, ErrInvalidRelation) {
 		t.Fatalf("assigned foreign teacher: %v", err)
 	}
-	assignment, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, teacher)
+	assignment, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, teacher, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replay, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, teacher); err != nil || replay != assignment {
+	if replay, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, teacher, false); err != nil || replay != assignment {
 		t.Fatalf("subject assignment replay changed row: %+v, %v", replay, err)
 	}
-	sharedAssignment, err := svc.AssignSubject(ctx, first, class.ID, sharedSubjectID, teacher)
+	otherTeacher := seedAcademicTeacher(t, pool, first, "guru", true)
+	if _, err := svc.SetHomeroom(ctx, first, class.ID, &otherTeacher, true); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale homeroom import: %v", err)
+	}
+	if _, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, otherTeacher, true); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale assignment import: %v", err)
+	}
+	if replay, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, teacher, true); err != nil || replay != assignment {
+		t.Fatalf("repeat import: %v", err)
+	}
+	sharedAssignment, err := svc.AssignSubject(ctx, first, class.ID, sharedSubjectID, teacher, false)
 	if err != nil || sharedAssignment.SubjectID != sharedSubjectID {
 		t.Fatalf("shared subject unavailable: %+v, %v", sharedAssignment, err)
 	}
@@ -189,10 +199,33 @@ func TestPostgresAcademicMasterPersistsScopedSetup(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if cleared, err := svc.SetHomeroom(ctx, first, class.ID, nil); err != nil || cleared.WaliKelasID != nil {
+		if cleared, err := svc.SetHomeroom(ctx, first, class.ID, nil, false); err != nil || cleared.WaliKelasID != nil {
 			t.Fatalf("clear homeroom/replay: %+v, %v", cleared, err)
 		}
 	}
+	raceClass, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: term2.ID, NamaKelas: "Race", Tingkat: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	race := func(write func(int64) error) {
+		t.Helper()
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		for _, id := range []int64{teacher, otherTeacher} {
+			go func() { <-start; results <- write(id) }()
+		}
+		close(start)
+		a, b := <-results, <-results
+		if !(a == nil && errors.Is(b, ErrConflict) || b == nil && errors.Is(a, ErrConflict)) {
+			t.Fatalf("concurrent import: %v, %v", a, b)
+		}
+	}
+	race(func(id int64) error { _, err := svc.SetHomeroom(ctx, first, raceClass.ID, &id, true); return err })
+	race(func(id int64) error {
+		_, err := svc.AssignSubject(ctx, first, raceClass.ID, subject.ID, id, true)
+		return err
+	})
+
 }
 
 func seedAcademicTeacher(t *testing.T, pool *pgxpool.Pool, schoolID int64, role string, active bool) int64 {

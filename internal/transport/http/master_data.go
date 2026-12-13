@@ -92,7 +92,8 @@ func (h *masterDataHandler) activateAcademicYear(c *gin.Context) {
 }
 
 type masterHomeroomInput struct {
-	StaffID json.RawMessage `json:"staff_id"`
+	OnlyIfEmpty bool            `json:"only_if_empty"`
+	StaffID     json.RawMessage `json:"staff_id"`
 }
 
 func (h *masterDataHandler) setHomeroom(ctx context.Context, schoolID, classID int64, input masterHomeroomInput) (masterdata.Class, error) {
@@ -100,11 +101,12 @@ func (h *masterDataHandler) setHomeroom(ctx context.Context, schoolID, classID i
 	if err := json.Unmarshal(input.StaffID, &staffID); err != nil {
 		return masterdata.Class{}, masterdata.ErrInvalidInput
 	}
-	return h.academic.SetHomeroom(ctx, schoolID, classID, staffID)
+	return h.academic.SetHomeroom(ctx, schoolID, classID, staffID, input.OnlyIfEmpty)
 }
 
 type masterAssignmentInput struct {
-	TeacherID int64 `json:"teacher_id"`
+	OnlyIfEmpty bool  `json:"only_if_empty"`
+	TeacherID   int64 `json:"teacher_id"`
 }
 
 func (h *masterDataHandler) assignSubject(c *gin.Context) {
@@ -121,7 +123,7 @@ func (h *masterDataHandler) assignSubject(c *gin.Context) {
 		return
 	}
 	claims, _ := middleware.CurrentClaims(c)
-	assignment, err := h.academic.AssignSubject(c.Request.Context(), claims.SchoolID, classID, subjectID, input.TeacherID)
+	assignment, err := h.academic.AssignSubject(c.Request.Context(), claims.SchoolID, classID, subjectID, input.TeacherID, input.OnlyIfEmpty)
 	h.respond(c, http.StatusOK, assignment, err)
 }
 

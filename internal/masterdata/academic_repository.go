@@ -74,7 +74,7 @@ func (r *AcademicRepository) CreateClass(ctx context.Context, schoolID int64, in
 	})
 }
 
-func (r *AcademicRepository) SetHomeroom(ctx context.Context, schoolID, classID int64, staffID *int64) (Class, error) {
+func (r *AcademicRepository) SetHomeroom(ctx context.Context, schoolID, classID int64, staffID *int64, onlyIfEmpty bool) (Class, error) {
 	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Class, error) {
 		current, err := q.MasterClassByID(ctx, db.MasterClassByIDParams{ID: classID, SchoolID: schoolID})
 		if err != nil {
@@ -88,6 +88,9 @@ func (r *AcademicRepository) SetHomeroom(ctx context.Context, schoolID, classID 
 		if current.WaliKelasID == staffID || (current.WaliKelasID != nil && staffID != nil && *current.WaliKelasID == *staffID) {
 			return mapClass(current), nil
 		}
+		if onlyIfEmpty && current.WaliKelasID != nil {
+			return Class{}, ErrConflict
+		}
 		row, err := q.SetMasterClassHomeroom(ctx, db.SetMasterClassHomeroomParams{ID: classID, SchoolID: schoolID, StaffID: staffID})
 		return mapClass(row), err
 	})
@@ -100,13 +103,22 @@ func (r *AcademicRepository) CreateSubject(ctx context.Context, schoolID int64, 
 	})
 }
 
-func (r *AcademicRepository) AssignSubject(ctx context.Context, schoolID, classID, subjectID, teacherID int64) (SubjectAssignment, error) {
+func (r *AcademicRepository) AssignSubject(ctx context.Context, schoolID, classID, subjectID, teacherID int64, onlyIfEmpty bool) (SubjectAssignment, error) {
 	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (SubjectAssignment, error) {
 		if _, err := q.MasterClassByID(ctx, db.MasterClassByIDParams{ID: classID, SchoolID: schoolID}); err != nil {
 			return SubjectAssignment{}, err
 		}
 		if err := requireAcademicTeacher(ctx, q, schoolID, teacherID); err != nil {
 			return SubjectAssignment{}, err
+		}
+		if onlyIfEmpty {
+			teacher, err := q.MasterAssignmentTeacher(ctx, db.MasterAssignmentTeacherParams{ClassID: classID, SubjectID: subjectID, SchoolID: schoolID})
+			if err == nil && teacher != teacherID {
+				return SubjectAssignment{}, ErrConflict
+			}
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return SubjectAssignment{}, err
+			}
 		}
 		row, err := q.UpsertMasterSubjectAssignment(ctx, db.UpsertMasterSubjectAssignmentParams{
 			ClassID: classID, SubjectID: subjectID, TeacherID: teacherID, SchoolID: schoolID,

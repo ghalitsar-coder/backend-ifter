@@ -58,3 +58,8 @@ func (r *PostgresRepository) SetPassword(ctx context.Context, npsn, username, pa
 		Npsn: npsn, Username: username, PasswordHash: passwordHash,
 	})
 }
+
+func (r *PostgresRepository) DashboardProfile(ctx context.Context, userID, schoolID int64) (DashboardProfile, error) {
+	row, err := r.queries.GetDashboardProfile(ctx, db.GetDashboardProfileParams{UserID: userID, SchoolID: schoolID})
+	return DashboardProfile{Name: row.DisplayName, School: row.SchoolName, Period: row.AcademicPeriod, TimeZone: row.TimeZone}, err
+}

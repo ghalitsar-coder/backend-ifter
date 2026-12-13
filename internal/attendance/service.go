@@ -2,6 +2,7 @@ package attendance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/database"
@@ -64,15 +65,22 @@ func (s *Service) GetSession(ctx context.Context, actor Actor, id int64) (Sessio
 	if err != nil {
 		return SessionDetail{}, err
 	}
-	if !actor.ReadSchool && !actor.Manage {
-		if err := s.authorize(ctx, actor, session); err != nil {
-			return SessionDetail{}, err
+	assignmentErr := s.authorize(ctx, actor, session)
+	if assignmentErr != nil {
+		schoolReader := actor.ReadSchool || actor.Manage
+		if !schoolReader || !(errors.Is(assignmentErr, ErrForbidden) || errors.Is(assignmentErr, ErrNotStaff)) {
+			return SessionDetail{}, assignmentErr
 		}
 	}
 
 	rows, err := s.repo.ListAttendances(ctx, session.ID, actor.SchoolID)
 	if err != nil {
 		return SessionDetail{}, fmt.Errorf("list attendances: %w", err)
+	}
+	if assignmentErr != nil {
+		for i := range rows {
+			rows[i].ApprovedLetter = ""
+		}
 	}
 	return SessionDetail{Session: session, Attendances: rows}, nil
 }

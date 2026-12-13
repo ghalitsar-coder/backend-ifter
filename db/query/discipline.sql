@@ -258,7 +258,7 @@ HAVING COALESCE(SUM(sv.poin), 0) >= sqlc.arg(min_points)::bigint
 ORDER BY total_points DESC, total_incidents DESC, s.nama;
 
 -- name: ListCounselingRecords :many
-SELECT cr.id, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
+SELECT cr.id, cr.revision, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS counselor_name
 FROM counseling_records cr
 JOIN students s ON s.id = cr.student_id
@@ -275,7 +275,7 @@ WHERE cr.school_id = sqlc.arg(school_id)
 ORDER BY cr.tanggal DESC, cr.created_at DESC;
 
 -- name: GetCounselingRecord :one
-SELECT cr.id, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
+SELECT cr.id, cr.revision, cr.school_id, cr.student_id, cr.counselor_id, cr.tanggal, cr.topik, cr.catatan, cr.tindak_lanjut, cr.status, cr.created_at,
        s.nis, s.nama AS student_name, c.nama_kelas, st.nama AS counselor_name
 FROM counseling_records cr
 JOIN students s ON s.id = cr.student_id
@@ -295,17 +295,17 @@ RETURNING id;
 
 -- name: UpdateCounselingRecord :one
 UPDATE counseling_records
-SET tanggal = sqlc.arg(tanggal),
+SET revision = revision + 1, tanggal = sqlc.arg(tanggal),
     topik = sqlc.arg(topik),
     catatan = sqlc.narg(catatan),
     tindak_lanjut = sqlc.narg(tindak_lanjut),
     status = sqlc.arg(status)
-WHERE id = sqlc.arg(id) AND school_id = sqlc.arg(school_id)
+WHERE id = sqlc.arg(id) AND school_id = sqlc.arg(school_id) AND revision = sqlc.arg(expected_revision)
 RETURNING id;
 
 -- name: DeleteCounselingRecord :execrows
 DELETE FROM counseling_records
-WHERE id = sqlc.arg(id) AND school_id = sqlc.arg(school_id);
+WHERE id = sqlc.arg(id) AND school_id = sqlc.arg(school_id) AND revision = sqlc.arg(expected_revision);
 
 -- name: ListParentSummons :many
 SELECT ps.id, ps.school_id, ps.student_id, ps.created_by, ps.nomor_surat, ps.tanggal_surat, ps.jadwal_pertemuan,
@@ -398,7 +398,7 @@ RETURNING id;
 UPDATE parent_summons
 SET status = sqlc.arg(status),
     sent_at = CASE WHEN sqlc.arg(status)::varchar = 'sent' AND sent_at IS NULL THEN now() ELSE sent_at END,
-    completed_at = CASE WHEN sqlc.arg(status)::varchar = 'completed' THEN now() ELSE completed_at END,
+    completed_at = CASE WHEN sqlc.arg(status)::varchar = 'completed' THEN COALESCE(completed_at, now()) ELSE completed_at END,
     catatan_hasil = COALESCE(sqlc.narg(catatan_hasil), catatan_hasil)
 WHERE id = sqlc.arg(id) AND school_id = sqlc.arg(school_id)
 RETURNING id;

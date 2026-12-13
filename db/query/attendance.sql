@@ -127,6 +127,10 @@ RETURNING id, class_id, class_subject_id, recorded_by, tanggal, is_locked, creat
 -- The captured roster keeps students even after they transfer or leave.
 -- name: ListSessionAttendances :many
 SELECT st.id AS student_id, st.nis, st.nama, sa.status, sa.keterangan,
+       COALESCE((SELECT d.category FROM dispensation_requests d
+          WHERE d.school_id = ay.school_id AND d.class_id = s.class_id AND d.student_id = sr.student_id
+            AND d.status = 'approved' AND s.tanggal BETWEEN d.starts_on AND d.ends_on
+          ORDER BY d.id DESC LIMIT 1), '')::text AS approved_letter,
        COALESCE(sa.revision, 0)::bigint AS revision
 FROM attendance_session_roster sr
 JOIN students st ON st.id = sr.student_id
