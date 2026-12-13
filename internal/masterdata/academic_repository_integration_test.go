@@ -221,6 +221,37 @@ func TestPostgresAcademicMasterPersistsScopedSetup(t *testing.T) {
 		}
 	}
 	race(func(id int64) error { _, err := svc.SetHomeroom(ctx, first, raceClass.ID, &id, true); return err })
+	current, err := svc.Overview(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var winner *int64
+	for _, c := range current.Classes {
+		if c.ID == raceClass.ID {
+			winner = c.WaliKelasID
+		}
+	}
+	if winner == nil {
+		t.Fatal("missing homeroom after concurrent assignment")
+	}
+	for _, importMode := range []bool{false, true} {
+		if _, err := svc.SetHomeroom(ctx, first, class.ID, winner, importMode); !errors.Is(err, ErrConflict) {
+			t.Fatalf("same teacher in two classes, import=%v: %v", importMode, err)
+		}
+	}
+	previous, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: term.ID, NamaKelas: "12B", Tingkat: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetHomeroom(ctx, first, previous.ID, winner, false); err != nil {
+		t.Fatalf("same teacher in another period: %v", err)
+	}
+	if _, err := svc.SetHomeroom(ctx, first, raceClass.ID, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetHomeroom(ctx, first, class.ID, winner, false); err != nil {
+		t.Fatalf("assign released teacher: %v", err)
+	}
 	race(func(id int64) error {
 		_, err := svc.AssignSubject(ctx, first, raceClass.ID, subject.ID, id, true)
 		return err

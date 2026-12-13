@@ -1,0 +1,1 @@
+DROP INDEX classes_period_homeroom_unique;
