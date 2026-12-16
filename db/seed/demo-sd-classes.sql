@@ -9,9 +9,18 @@ UPDATE students SET no_hp_ortu = '6281210000001' WHERE nis = '0001' AND no_hp_or
 UPDATE students SET no_hp_ortu = '6281210000002' WHERE nis = '0002' AND no_hp_ortu IS NULL;
 UPDATE students SET no_hp_ortu = '6281210000003' WHERE nis = '0003' AND no_hp_ortu IS NULL;
 
--- Ensure all SD classes (1A..6B) exist for the active academic year of SD Islam Bakti Asih (school_id=1).
+-- Ensure an active non-demo academic year exists for SD Islam Bakti Asih (school_id=1)
+-- because migration 000016 archives the original demo period (id=1).
+INSERT INTO academic_years (school_id, nama, semester, tgl_mulai, tgl_selesai, is_active, is_demo)
+SELECT 1, '2026/2027', 'ganjil', DATE '2026-07-01', DATE '2026-12-31', TRUE, FALSE
+WHERE NOT EXISTS (
+    SELECT 1 FROM academic_years WHERE school_id = 1 AND is_active = TRUE AND NOT is_demo
+);
+
+-- Ensure all SD classes (1A..6B) exist for the active non-demo academic year of SD Islam Bakti Asih (school_id=1).
+-- Only 1A assigns Ibu Sari (wali_kelas_id=1) to satisfy migration 000022_unique_homeroom_teacher.
 INSERT INTO classes (academic_year_id, wali_kelas_id, nama_kelas, tingkat)
-SELECT ay.id, 1, c.nama_kelas, c.tingkat
+SELECT ay.id, CASE WHEN c.nama_kelas = '1A' THEN 1 ELSE NULL END, c.nama_kelas, c.tingkat
 FROM academic_years ay
 CROSS JOIN (VALUES
     ('1A', 1), ('1B', 1),
@@ -21,7 +30,7 @@ CROSS JOIN (VALUES
     ('5A', 5), ('5B', 5),
     ('6A', 6), ('6B', 6)
 ) AS c(nama_kelas, tingkat)
-WHERE ay.school_id = 1 AND ay.is_active = TRUE
+WHERE ay.school_id = 1 AND ay.is_active = TRUE AND NOT ay.is_demo
 ON CONFLICT (academic_year_id, nama_kelas) DO NOTHING;
 
 -- Insert sample SD students across 1B..6B.
@@ -56,9 +65,11 @@ FROM sample_students
 ON CONFLICT (school_id, nis) DO UPDATE
 SET no_hp_ortu = COALESCE(students.no_hp_ortu, EXCLUDED.no_hp_ortu);
 
--- Enroll inserted students into their respective SD classes if they do not yet have an active enrollment.
+-- Enroll inserted students into their respective SD classes in the active non-demo period
+-- if they do not yet have an active enrollment in a non-demo academic year.
 WITH sample_enroll(nis, nama_kelas) AS (
     VALUES
+        ('0001', '1A'), ('0002', '1A'), ('0003', '1A'),
         ('1001', '1B'), ('1002', '1B'),
         ('1003', '2A'), ('1004', '2A'),
         ('1005', '2B'), ('1006', '2B'),
@@ -76,15 +87,15 @@ SELECT c.id, s.id, 'aktif', ay.tgl_mulai
 FROM sample_enroll se
 JOIN students s ON s.school_id = 1 AND s.nis = se.nis
 JOIN classes c ON c.nama_kelas = se.nama_kelas
-JOIN academic_years ay ON ay.id = c.academic_year_id AND ay.school_id = 1 AND ay.is_active = TRUE
+JOIN academic_years ay ON ay.id = c.academic_year_id AND ay.school_id = 1 AND ay.is_active = TRUE AND NOT ay.is_demo
 WHERE NOT EXISTS (
     SELECT 1 FROM class_enrollments ce WHERE ce.student_id = s.id AND ce.status = 'aktif'
 )
 ON CONFLICT (class_id, student_id) DO NOTHING;
 
 -- Seed initial realistic SD discipline data only when empty for school_id = 1.
-INSERT INTO student_violations (school_id, student_id, violation_type_id, poin, keterangan, tindak_lanjut, tanggal)
-SELECT 1, s.id, vt.id, v.poin, v.keterangan, v.tindak_lanjut, v.tanggal
+INSERT INTO student_violations (school_id, student_id, violation_type_id, poin, keterangan, tindak_lanjut, tanggal, incident_class_id)
+SELECT 1, s.id, vt.id, v.poin, v.keterangan, v.tindak_lanjut, v.tanggal, ce.class_id
 FROM (VALUES
     ('1015', 'PRL-05', 50, 'Mendorong teman saat istirahat di halaman sekolah (pembinaan bersama wali kelas 5A).', 'Pemanggilan Orang Tua & SP1', CURRENT_DATE - INTERVAL '3 days'),
     ('1007', 'PRL-04', 15, 'Membawa mainan/jam tangan pintar berkamera ke dalam kelas saat pelajaran.', 'Disita sementara oleh wali kelas 3A', CURRENT_DATE - INTERVAL '2 days'),
@@ -95,6 +106,7 @@ FROM (VALUES
 ) AS v(nis, kode, poin, keterangan, tindak_lanjut, tanggal)
 JOIN students s ON s.school_id = 1 AND s.nis = v.nis
 JOIN violation_types vt ON vt.school_id = 1 AND vt.kode = v.kode
+LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
 WHERE NOT EXISTS (SELECT 1 FROM student_violations WHERE school_id = 1);
 
 INSERT INTO counseling_records (school_id, student_id, counselor_id, tanggal, topik, catatan, tindak_lanjut, status)

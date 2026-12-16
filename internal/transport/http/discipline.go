@@ -612,7 +612,8 @@ func (h *disciplineHandler) ListParentSummons(c *gin.Context) {
 
 type createParentSummonsRequest struct {
 	StudentID       int64   `json:"student_id" binding:"required"`
-	NomorSurat      string  `json:"nomor_surat" binding:"required"`
+	RequestKey      *string `json:"request_key"`
+	NomorSurat      string  `json:"nomor_surat"`
 	TanggalSurat    string  `json:"tanggal_surat" binding:"required"`
 	JadwalPertemuan string  `json:"jadwal_pertemuan" binding:"required"`
 	Ruangan         string  `json:"ruangan" binding:"required"`
@@ -629,11 +630,12 @@ func (h *disciplineHandler) CreateParentSummons(c *gin.Context) {
 	}
 	var req createParentSummonsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusUnprocessableEntity, "invalid_request", "student_id, nomor_surat, tanggal_surat, jadwal_pertemuan, ruangan, and alasan are required")
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_request", "student_id, tanggal_surat, jadwal_pertemuan, ruangan, and alasan are required")
 		return
 	}
 	created, err := h.service.CreateParentSummons(c.Request.Context(), actor, discipline.CreateParentSummonsInput{
 		StudentID:       req.StudentID,
+		RequestKey:      req.RequestKey,
 		NomorSurat:      req.NomorSurat,
 		TanggalSurat:    req.TanggalSurat,
 		JadwalPertemuan: req.JadwalPertemuan,
@@ -651,7 +653,7 @@ func (h *disciplineHandler) CreateParentSummons(c *gin.Context) {
 }
 
 type updateParentSummonsRequest struct {
-	NomorSurat      string  `json:"nomor_surat" binding:"required"`
+	NomorSurat      string  `json:"nomor_surat"`
 	TanggalSurat    string  `json:"tanggal_surat" binding:"required"`
 	JadwalPertemuan string  `json:"jadwal_pertemuan" binding:"required"`
 	Ruangan         string  `json:"ruangan" binding:"required"`
@@ -672,7 +674,7 @@ func (h *disciplineHandler) UpdateParentSummons(c *gin.Context) {
 	}
 	var req updateParentSummonsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusUnprocessableEntity, "invalid_request", "nomor_surat, tanggal_surat, jadwal_pertemuan, ruangan, and alasan are required")
+		response.Error(c, http.StatusUnprocessableEntity, "invalid_request", "tanggal_surat, jadwal_pertemuan, ruangan, and alasan are required")
 		return
 	}
 	updated, err := h.service.UpdateParentSummons(c.Request.Context(), actor, id, discipline.UpdateParentSummonsInput{

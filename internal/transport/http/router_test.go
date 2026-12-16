@@ -714,7 +714,8 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 	updateInspectionBody := `{"tanggal":"2026-11-22","jumlah_diperiksa":26}`
 	followupBody := `{"tindak_lanjut":"Pembinaan"}`
 	counselingBody := `{"expected_revision":1,"student_id":1,"tanggal":"2026-11-22","topik":"Pembinaan","status":"scheduled"}`
-	summonsBody := `{"student_id":1,"nomor_surat":"003/SD-BA/KESISWAAN/XI/2026","tanggal_surat":"2026-11-22","jadwal_pertemuan":"2026-11-25T09:00","ruangan":"Ruang BK","alasan":"Konseling"}`
+	summonsBody := `{"student_id":1,"tanggal_surat":"2026-11-22","jadwal_pertemuan":"2026-11-25T09:00","ruangan":"Ruang BK","alasan":"Konseling"}`
+	updateSummonsBody := `{"tanggal_surat":"2026-11-22","jadwal_pertemuan":"2026-11-25T10:00","ruangan":"Ruang BK","alasan":"Konseling lanjutan"}`
 	summonsStatusBody := `{"status":"sent"}`
 
 	denied := []struct {
@@ -756,7 +757,7 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 			{http.MethodDelete, "/v1/discipline/counseling/1?expected_revision=1", ""},
 			{http.MethodGet, "/v1/discipline/summons", ""},
 			{http.MethodPost, "/v1/discipline/summons", summonsBody},
-			{http.MethodPut, "/v1/discipline/summons/1", summonsBody},
+			{http.MethodPut, "/v1/discipline/summons/1", updateSummonsBody},
 			{http.MethodPatch, "/v1/discipline/summons/1/status", summonsStatusBody},
 			{http.MethodDelete, "/v1/discipline/summons/1", ""},
 		}
@@ -798,7 +799,7 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 		{http.MethodDelete, "/v1/discipline/counseling/1?expected_revision=1", "", http.StatusOK},
 		{http.MethodGet, "/v1/discipline/summons", "", http.StatusOK},
 		{http.MethodPost, "/v1/discipline/summons", summonsBody, http.StatusCreated},
-		{http.MethodPut, "/v1/discipline/summons/1", summonsBody, http.StatusOK},
+		{http.MethodPut, "/v1/discipline/summons/1", updateSummonsBody, http.StatusOK},
 		{http.MethodPatch, "/v1/discipline/summons/1/status", summonsStatusBody, http.StatusOK},
 		{http.MethodDelete, "/v1/discipline/summons/1", "", http.StatusOK},
 	}
