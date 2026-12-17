@@ -9,7 +9,7 @@ DATABASE_URL ?= postgres://app:app@localhost:5432/app?sslmode=disable
 # Keep Git metadata and archived checkouts out of formatting.
 find_go_sources = find . -name .git -prune -o -type f -name '*.go' -exec
 
-.PHONY: test-restore seed-demo help run dev build test test-integration fmt fmt-check vet lint tidy check tools db-up db-down migrate-up migrate-down migrate-create sqlc token
+.PHONY: test-restore seed-demo seed help run dev build test test-integration fmt fmt-check vet lint tidy check tools db-up db-down migrate-up migrate-down migrate-create sqlc token
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "%-18s %s\n", $$1, $$2}'
@@ -17,15 +17,22 @@ help: ## List available targets
 run: ## Run the API locally, loading .env when present
 	@if [ -f .env ]; then set -a; . ./.env; set +a; fi; go run ./cmd/api
 
-dev: ## One command: start Postgres, migrate, run the API
+dev: ## One command: start Postgres, migrate, seed, run the API
 	docker compose up -d postgres
 	@printf 'waiting for postgres'; \
 	until docker compose exec -T postgres pg_isready -U app -d app >/dev/null 2>&1; do \
 		printf '.'; sleep 1; \
 	done; echo ' ready'
 	"$(MIGRATE)" -path db/migrations -database "$(DATABASE_URL)" up
+	@$(MAKE) --no-print-directory seed
 	@echo 'API on http://localhost:8080'
 	@$(MAKE) --no-print-directory run
+
+seed: ## Load local dev data (idempotent: safe to run on every make dev)
+	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d app < db/seed/demo.sql >/dev/null
+	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d app < db/seed/demo-roles.sql >/dev/null
+	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d app < db/seed/master-students.sql >/dev/null
+	@echo 'seed loaded (demo accounts + master data + students)'
 
 seed-demo: ## Load sample data for local testing
 	@docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app -d app < db/seed/demo.sql >/dev/null
