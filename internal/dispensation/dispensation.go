@@ -34,11 +34,7 @@ type Actor struct {
 	Roles    []string
 }
 
-func (a Actor) canSubmit() bool {
-	return a.SchoolID > 0 && a.UserID > 0 && slices.Contains(a.Roles, "tu")
-}
-
-func (a Actor) canReview() bool {
+func (a Actor) isTeacher() bool {
 	return a.SchoolID > 0 && a.UserID > 0 && slices.Contains(a.Roles, "guru")
 }
 
@@ -112,7 +108,7 @@ type Service struct {
 func NewService(repo *PostgresRepository) *Service { return &Service{repo: repo} }
 
 func (s *Service) Submit(ctx context.Context, actor Actor, in Submission) (Record, error) {
-	if !actor.canSubmit() {
+	if !actor.isTeacher() {
 		return Record{}, ErrForbidden
 	}
 	prepared, err := prepareSubmission(in)
@@ -160,13 +156,13 @@ func validNote(value string) bool {
 }
 
 func (s *Service) Students(ctx context.Context, actor Actor) ([]Student, error) {
-	if !actor.canSubmit() {
+	if !actor.isTeacher() {
 		return nil, ErrForbidden
 	}
-	return s.repo.students(ctx, actor.SchoolID)
+	return s.repo.students(ctx, actor)
 }
 func (s *Service) ListReview(ctx context.Context, actor Actor, status string, beforeID *int64) (ReviewPage, error) {
-	if !actor.canReview() && !actor.canSubmit() {
+	if !actor.isTeacher() {
 		return ReviewPage{}, ErrForbidden
 	}
 	if (status != "pending" && status != "approved" && status != "rejected") || (beforeID != nil && *beforeID <= 0) {
@@ -176,7 +172,7 @@ func (s *Service) ListReview(ctx context.Context, actor Actor, status string, be
 }
 
 func (s *Service) Decide(ctx context.Context, actor Actor, id int64, in Decision) (Record, error) {
-	if !actor.canReview() {
+	if !actor.isTeacher() {
 		return Record{}, ErrForbidden
 	}
 	in.Reason = strings.TrimSpace(in.Reason)
@@ -187,7 +183,7 @@ func (s *Service) Decide(ctx context.Context, actor Actor, id int64, in Decision
 }
 
 func (s *Service) Document(ctx context.Context, actor Actor, id int64) (Document, error) {
-	if !actor.canReview() && !actor.canSubmit() {
+	if !actor.isTeacher() {
 		return Document{}, ErrForbidden
 	}
 	if id <= 0 {

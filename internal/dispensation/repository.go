@@ -21,8 +21,8 @@ func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
 	return &PostgresRepository{pool: pool, query: db.New(pool)}
 }
 
-func (r *PostgresRepository) students(ctx context.Context, schoolID int64) ([]Student, error) {
-	rows, err := r.query.LetterStudents(ctx, &schoolID)
+func (r *PostgresRepository) students(ctx context.Context, actor Actor) ([]Student, error) {
+	rows, err := r.query.LetterStudents(ctx, db.LetterStudentsParams{SchoolID: &actor.SchoolID, UserID: actor.UserID})
 	if err != nil {
 		return nil, err
 	}
@@ -35,6 +35,9 @@ func (r *PostgresRepository) students(ctx context.Context, schoolID int64) ([]St
 
 func (r *PostgresRepository) submit(ctx context.Context, actor Actor, in preparedSubmission) (Record, error) {
 	return r.write(ctx, actor.SchoolID, func(q *db.Queries) (db.DispensationMetadatum, error) {
+		if _, err := q.LetterHomeroom(ctx, db.LetterHomeroomParams{ID: in.ClassID, SchoolID: actor.SchoolID, ID_2: actor.UserID}); err != nil {
+			return db.DispensationMetadatum{}, err
+		}
 		existing, err := q.DispensationByRequestID(ctx, db.DispensationByRequestIDParams{
 			SchoolID: actor.SchoolID, SubmittedBy: actor.UserID, RequestID: in.requestID,
 		})
@@ -79,7 +82,7 @@ func (r *PostgresRepository) submit(ctx context.Context, actor Actor, in prepare
 }
 
 func (r *PostgresRepository) listReview(ctx context.Context, actor Actor, status string, beforeID *int64) (ReviewPage, error) {
-	rows, err := r.query.ListReviewDispensations(ctx, db.ListReviewDispensationsParams{SchoolID: actor.SchoolID, Tu: actor.canSubmit(), UserID: actor.UserID, Status: status, BeforeID: beforeID})
+	rows, err := r.query.ListReviewDispensations(ctx, db.ListReviewDispensationsParams{SchoolID: actor.SchoolID, UserID: actor.UserID, Status: status, BeforeID: beforeID})
 	if err != nil {
 		return ReviewPage{}, err
 	}
@@ -132,7 +135,7 @@ func (r *PostgresRepository) decide(ctx context.Context, actor Actor, id int64, 
 
 func (r *PostgresRepository) document(ctx context.Context, actor Actor, id int64) (Document, error) {
 	row, err := r.query.DispensationDocument(ctx, db.DispensationDocumentParams{
-		SchoolID: actor.SchoolID, ID: id, UserID: actor.UserID, Tu: actor.canSubmit(),
+		SchoolID: actor.SchoolID, ID: id, UserID: actor.UserID,
 	})
 	return Document{Filename: row.Filename, MimeType: row.MimeType, Content: row.Document}, scopedError(err)
 }

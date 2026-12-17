@@ -123,13 +123,12 @@ const dispensationDocument = `-- name: DispensationDocument :one
 SELECT d.filename, d.mime_type, d.document
 FROM dispensation_requests d JOIN dispensation_metadata m ON m.id = d.id
 WHERE m.school_id = $1 AND m.id = $2
-  AND ($3::boolean OR EXISTS (SELECT 1 FROM classes c JOIN staff w ON w.id=c.wali_kelas_id JOIN users u ON u.id=w.user_id WHERE c.id=d.class_id AND w.is_active AND u.school_id=d.school_id AND u.id=$4))
+  AND EXISTS (SELECT 1 FROM classes c JOIN staff w ON w.id=c.wali_kelas_id JOIN users u ON u.id=w.user_id WHERE c.id=d.class_id AND w.is_active AND u.school_id=d.school_id AND u.id=$3)
 `
 
 type DispensationDocumentParams struct {
 	SchoolID int64 `json:"school_id"`
 	ID       int64 `json:"id"`
-	Tu       bool  `json:"tu"`
 	UserID   int64 `json:"user_id"`
 }
 
@@ -140,12 +139,7 @@ type DispensationDocumentRow struct {
 }
 
 func (q *Queries) DispensationDocument(ctx context.Context, arg DispensationDocumentParams) (DispensationDocumentRow, error) {
-	row := q.db.QueryRow(ctx, dispensationDocument,
-		arg.SchoolID,
-		arg.ID,
-		arg.Tu,
-		arg.UserID,
-	)
+	row := q.db.QueryRow(ctx, dispensationDocument, arg.SchoolID, arg.ID, arg.UserID)
 	var i DispensationDocumentRow
 	err := row.Scan(&i.Filename, &i.MimeType, &i.Document)
 	return i, err
@@ -181,9 +175,9 @@ func (q *Queries) DispensationOverlaps(ctx context.Context, arg DispensationOver
 
 const insertDispensation = `-- name: InsertDispensation :one
 INSERT INTO dispensation_requests (school_id, class_id, student_id, submitted_by, request_id,
-    category, starts_on, ends_on, note, filename, mime_type, document_hash, document)
+    category, starts_on, ends_on, note, filename, mime_type, document_hash, document, status, decided_by, decided_at)
 VALUES ($1, $2, $3, $4, $5,
-    $6, $7, $8, $9, $10, $11, $12, $13)
+    $6, $7, $8, $9, $10, $11, $12, $13, 'approved', $4, now())
 RETURNING id
 `
 
@@ -282,10 +276,15 @@ JOIN classes c ON c.id=e.class_id JOIN academic_years ay ON ay.id=c.academic_yea
 WHERE st.school_id=$1 AND ay.is_active AND NOT ay.is_demo AND c.is_active AND st.is_active AND EXISTS (
     SELECT 1 FROM staff w JOIN users u ON u.id=w.user_id
     JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
-    WHERE w.id=c.wali_kelas_id AND w.is_active AND u.is_active AND u.school_id=ay.school_id AND r.kode='guru'
+    WHERE u.id=$2 AND w.id=c.wali_kelas_id AND w.is_active AND u.is_active AND u.school_id=ay.school_id AND r.kode='guru'
 )
 ORDER BY c.nama_kelas,st.nama,st.id
 `
+
+type LetterStudentsParams struct {
+	SchoolID *int64 `json:"school_id"`
+	UserID   int64  `json:"user_id"`
+}
 
 type LetterStudentsRow struct {
 	StudentID int64  `json:"student_id"`
@@ -294,8 +293,8 @@ type LetterStudentsRow struct {
 	NamaKelas string `json:"nama_kelas"`
 }
 
-func (q *Queries) LetterStudents(ctx context.Context, schoolID *int64) ([]LetterStudentsRow, error) {
-	rows, err := q.db.Query(ctx, letterStudents, schoolID)
+func (q *Queries) LetterStudents(ctx context.Context, arg LetterStudentsParams) ([]LetterStudentsRow, error) {
+	rows, err := q.db.Query(ctx, letterStudents, arg.SchoolID, arg.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -322,15 +321,14 @@ func (q *Queries) LetterStudents(ctx context.Context, schoolID *int64) ([]Letter
 const listReviewDispensations = `-- name: ListReviewDispensations :many
 SELECT d.id, d.school_id, d.student_id, d.student_name, d.class_id, d.class_name, d.submitted_by, d.request_id, d.category, d.starts_on, d.ends_on, d.note, d.filename, d.mime_type, d.document_hash, d.document_size, d.status, d.decided_by, d.decided_at, d.decision_reason, d.created_at FROM dispensation_metadata d
 WHERE d.school_id = $1 AND d.status = $2
-  AND ($3::boolean OR EXISTS (SELECT 1 FROM classes c JOIN staff w ON w.id=c.wali_kelas_id JOIN users u ON u.id=w.user_id WHERE c.id=d.class_id AND w.is_active AND u.school_id=d.school_id AND u.id=$4))
-  AND ($5::bigint IS NULL OR d.id < $5)
+  AND EXISTS (SELECT 1 FROM classes c JOIN staff w ON w.id=c.wali_kelas_id JOIN users u ON u.id=w.user_id WHERE c.id=d.class_id AND w.is_active AND u.school_id=d.school_id AND u.id=$3)
+  AND ($4::bigint IS NULL OR d.id < $4)
 ORDER BY d.id DESC LIMIT 51
 `
 
 type ListReviewDispensationsParams struct {
 	SchoolID int64  `json:"school_id"`
 	Status   string `json:"status"`
-	Tu       bool   `json:"tu"`
 	UserID   int64  `json:"user_id"`
 	BeforeID *int64 `json:"before_id"`
 }
@@ -339,7 +337,6 @@ func (q *Queries) ListReviewDispensations(ctx context.Context, arg ListReviewDis
 	rows, err := q.db.Query(ctx, listReviewDispensations,
 		arg.SchoolID,
 		arg.Status,
-		arg.Tu,
 		arg.UserID,
 		arg.BeforeID,
 	)

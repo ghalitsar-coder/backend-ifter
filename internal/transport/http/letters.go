@@ -10,8 +10,8 @@ import (
 )
 
 func mountLetters(secured *gin.RouterGroup, s *dispensation.Service) {
-	group := secured.Group("/letters", middleware.RequireRoles("tu", "guru"))
-	group.GET("/students", middleware.RequireRoles("tu"), func(c *gin.Context) { v, e := s.Students(c.Request.Context(), letterActor(c)); letterResult(c, v, e) })
+	group := secured.Group("/letters", middleware.RequireRoles("guru"))
+	group.GET("/students", func(c *gin.Context) { v, e := s.Students(c.Request.Context(), letterActor(c)); letterResult(c, v, e) })
 	group.GET("", func(c *gin.Context) {
 		var before *int64
 		if c.Query("before") != "" {
@@ -22,10 +22,10 @@ func mountLetters(secured *gin.RouterGroup, s *dispensation.Service) {
 			}
 			before = &id
 		}
-		v, e := s.ListReview(c.Request.Context(), letterActor(c), c.DefaultQuery("status", "pending"), before)
+		v, e := s.ListReview(c.Request.Context(), letterActor(c), c.DefaultQuery("status", "approved"), before)
 		letterResult(c, v, e)
 	})
-	group.POST("", middleware.RequireRoles("tu"), func(c *gin.Context) {
+	group.POST("", func(c *gin.Context) {
 		var in dispensation.Submission
 		if c.ShouldBindJSON(&in) != nil {
 			letterResult(c, nil, dispensation.ErrInvalidInput)
@@ -34,7 +34,7 @@ func mountLetters(secured *gin.RouterGroup, s *dispensation.Service) {
 		v, e := s.Submit(c.Request.Context(), letterActor(c), in)
 		letterResult(c, v, e)
 	})
-	group.PUT("/:id/decision", middleware.RequireRoles("guru"), func(c *gin.Context) {
+	group.PUT("/:id/decision", func(c *gin.Context) {
 		id, ok := parsePositiveID(c, "id")
 		if !ok {
 			return
