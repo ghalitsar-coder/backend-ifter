@@ -210,7 +210,7 @@ func TestDisciplineService_RequiresKesiswaanRole(t *testing.T) {
 	svc := NewService(&fakeDisciplineRepo{})
 	ctx := context.Background()
 
-	for _, role := range []string{"guru", "admin", "tu", "kepala_sekolah", ""} {
+	for _, role := range []string{"guru", "admin", "tu", ""} {
 		var roles []string
 		if role != "" {
 			roles = []string{role}
@@ -240,6 +240,35 @@ func TestDisciplineService_RequiresKesiswaanRole(t *testing.T) {
 		}
 		if _, err := svc.ListClassStudents(ctx, actor, 1); !errors.Is(err, ErrForbidden) {
 			t.Errorf("role %q ListClassStudents: expected ErrForbidden, got %v", role, err)
+		}
+	}
+
+	// kepala_sekolah / kepsek may read discipline data, but writes remain kesiswaan-only.
+	for _, role := range []string{"kepala_sekolah", "kepsek"} {
+		actor := Actor{UserID: 1, SchoolID: 1, Roles: []string{role}}
+		if _, err := svc.ListViolationTypes(ctx, actor, false); err != nil {
+			t.Errorf("role %q ListViolationTypes: unexpected err %v", role, err)
+		}
+		if _, err := svc.ListViolations(ctx, actor, ListViolationsFilter{}); err != nil {
+			t.Errorf("role %q ListViolations: unexpected err %v", role, err)
+		}
+		if _, err := svc.ListInspections(ctx, actor, ListInspectionsFilter{}); err != nil {
+			t.Errorf("role %q ListInspections: unexpected err %v", role, err)
+		}
+		if _, err := svc.GetStudentSummary(ctx, actor, 1); err != nil {
+			t.Errorf("role %q GetStudentSummary: unexpected err %v", role, err)
+		}
+		if _, err := svc.ListClassStudents(ctx, actor, 1); err != nil {
+			t.Errorf("role %q ListClassStudents: unexpected err %v", role, err)
+		}
+		if _, err := svc.RecordViolation(ctx, actor, RecordViolationInput{StudentID: 1, ViolationTypeID: 1, Tanggal: "2026-10-24"}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("role %q RecordViolation: expected ErrForbidden, got %v", role, err)
+		}
+		if _, err := svc.UpdateFollowup(ctx, actor, 1, "test"); !errors.Is(err, ErrForbidden) {
+			t.Errorf("role %q UpdateFollowup: expected ErrForbidden, got %v", role, err)
+		}
+		if _, err := svc.CreateInspection(ctx, actor, CreateInspectionInput{ClassID: 1, Tanggal: "2026-10-24"}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("role %q CreateInspection: expected ErrForbidden, got %v", role, err)
 		}
 	}
 }

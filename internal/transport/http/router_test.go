@@ -725,7 +725,6 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 		{"guru", guruToken},
 		{"admin", adminToken},
 		{"tu", tuToken},
-		{"kepala_sekolah", kepsekToken},
 	}
 
 	for _, actor := range denied {
@@ -767,6 +766,47 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 			if rec.Code != http.StatusForbidden {
 				t.Errorf("%s %s %s = %d, want %d: %s", actor.name, ep.method, ep.path, rec.Code, http.StatusForbidden, rec.Body.String())
 			}
+		}
+	}
+
+	kepsekEndpoints := []struct {
+		method string
+		path   string
+		body   string
+		want   int
+	}{
+		{http.MethodGet, "/v1/discipline/types", "", http.StatusOK},
+		{http.MethodPost, "/v1/discipline/types", typeBody, http.StatusForbidden},
+		{http.MethodPut, "/v1/discipline/types/1", typeBody, http.StatusForbidden},
+		{http.MethodDelete, "/v1/discipline/types/1", "", http.StatusForbidden},
+		{http.MethodGet, "/v1/discipline/records", "", http.StatusOK},
+		{http.MethodPost, "/v1/discipline/records", recordBody, http.StatusForbidden},
+		{http.MethodPut, "/v1/discipline/records/1", updateRecordBody, http.StatusForbidden},
+		{http.MethodPatch, "/v1/discipline/records/1/followup", followupBody, http.StatusForbidden},
+		{http.MethodDelete, "/v1/discipline/records/1", "", http.StatusForbidden},
+		{http.MethodGet, "/v1/discipline/inspections", "", http.StatusOK},
+		{http.MethodPost, "/v1/discipline/inspections", inspectionBody, http.StatusForbidden},
+		{http.MethodPut, "/v1/discipline/inspections/1", updateInspectionBody, http.StatusForbidden},
+		{http.MethodDelete, "/v1/discipline/inspections/1", "", http.StatusForbidden},
+		{http.MethodGet, "/v1/discipline/students", "", http.StatusOK},
+		{http.MethodGet, "/v1/discipline/students/1/summary", "", http.StatusOK},
+		{http.MethodGet, "/v1/discipline/watchlist", "", http.StatusOK},
+		{http.MethodGet, "/v1/discipline/classes/1/students", "", http.StatusOK},
+		{http.MethodGet, "/v1/discipline/counseling", "", http.StatusOK},
+		{http.MethodPost, "/v1/discipline/counseling", counselingBody, http.StatusForbidden},
+		{http.MethodPut, "/v1/discipline/counseling/1", counselingBody, http.StatusForbidden},
+		{http.MethodDelete, "/v1/discipline/counseling/1?expected_revision=1", "", http.StatusForbidden},
+		{http.MethodGet, "/v1/discipline/summons", "", http.StatusOK},
+		{http.MethodPost, "/v1/discipline/summons", summonsBody, http.StatusForbidden},
+		{http.MethodPut, "/v1/discipline/summons/1", updateSummonsBody, http.StatusForbidden},
+		{http.MethodPatch, "/v1/discipline/summons/1/status", summonsStatusBody, http.StatusForbidden},
+		{http.MethodDelete, "/v1/discipline/summons/1", "", http.StatusForbidden},
+	}
+	for _, ep := range kepsekEndpoints {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, jsonRequest(ep.method, ep.path, ep.body, "Bearer "+kepsekToken))
+		if rec.Code != ep.want {
+			t.Errorf("kepala_sekolah %s %s = %d, want %d: %s", ep.method, ep.path, rec.Code, ep.want, rec.Body.String())
 		}
 	}
 

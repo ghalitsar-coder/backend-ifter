@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -536,25 +537,57 @@ func lockDisciplineStudentClass(ctx context.Context, q *db.Queries, schoolID, st
 }
 
 func reconcileInspection(ctx context.Context, q *db.Queries, inspection db.DisciplineInspection, tanggal time.Time, existing []StudentViolation, items []CreateInspectionViolationItem, defaultPoints map[int64]int32) error {
-	known := make(map[inspectionViolationKey]struct{}, len(existing))
+	known := make(map[inspectionViolationKey]StudentViolation, len(existing))
 	for _, violation := range existing {
-		known[inspectionViolationKey{violation.StudentID, violation.ViolationTypeID}] = struct{}{}
+		known[inspectionViolationKey{violation.StudentID, violation.ViolationTypeID}] = violation
 	}
 	wanted := make(map[inspectionViolationKey]struct{}, len(items))
 	additions := make([]CreateInspectionViolationItem, 0, len(items))
+	noteUpdates := make([]struct {
+		existing StudentViolation
+		note     *string
+	}, 0)
 	for _, item := range items {
 		key := inspectionViolationKey{item.StudentID, item.ViolationTypeID}
 		if _, duplicate := wanted[key]; duplicate {
 			continue
 		}
 		wanted[key] = struct{}{}
-		if _, exists := known[key]; exists {
+		if cur, exists := known[key]; exists {
+			if item.Keterangan != nil {
+				curNote := ""
+				if cur.Keterangan != nil {
+					curNote = strings.TrimSpace(*cur.Keterangan)
+				}
+				nextNote := strings.TrimSpace(*item.Keterangan)
+				if nextNote != "" && nextNote != curNote {
+					noteCopy := nextNote
+					noteUpdates = append(noteUpdates, struct {
+						existing StudentViolation
+						note     *string
+					}{existing: cur, note: &noteCopy})
+				}
+			}
 			continue
 		}
 		if _, err := lockDisciplineStudentClass(ctx, q, inspection.SchoolID, item.StudentID, &inspection.ClassID, tanggal); err != nil {
 			return err
 		}
 		additions = append(additions, item)
+	}
+
+	for _, upd := range noteUpdates {
+		if _, err := q.UpdateStudentViolation(ctx, db.UpdateStudentViolationParams{
+			ID:              upd.existing.ID,
+			SchoolID:        inspection.SchoolID,
+			ViolationTypeID: upd.existing.ViolationTypeID,
+			Poin:            upd.existing.Poin,
+			Keterangan:      upd.note,
+			TindakLanjut:    upd.existing.TindakLanjut,
+			Tanggal:         tanggal,
+		}); err != nil {
+			return err
+		}
 	}
 
 	keptIDs := make([]int64, 0, len(existing))

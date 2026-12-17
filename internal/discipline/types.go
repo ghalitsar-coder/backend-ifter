@@ -82,6 +82,16 @@ func (a Actor) IsKesiswaan() bool {
 	return false
 }
 
+// CanReadDiscipline reports whether the authenticated caller may view discipline reports.
+func (a Actor) CanReadDiscipline() bool {
+	for _, r := range a.Roles {
+		if r == "kesiswaan" || r == "kepala_sekolah" || r == "kepsek" {
+			return true
+		}
+	}
+	return false
+}
+
 type ViolationType struct {
 	ID          int64     `json:"id"`
 	SchoolID    int64     `json:"school_id"`

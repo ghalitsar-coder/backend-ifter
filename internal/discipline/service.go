@@ -23,6 +23,13 @@ func (s *Service) authorize(actor Actor) error {
 	return nil
 }
 
+func (s *Service) authorizeRead(actor Actor) error {
+	if actor.SchoolID <= 0 || !actor.CanReadDiscipline() {
+		return ErrForbidden
+	}
+	return nil
+}
+
 func validCategory(kat string) bool {
 	switch kat {
 	case "atribut", "kerapihan", "perilaku", "lainnya":
@@ -51,7 +58,7 @@ func validSummonsStatus(status string) bool {
 }
 
 func (s *Service) ListViolationTypes(ctx context.Context, actor Actor, includeInactive bool) ([]ViolationType, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return nil, err
 	}
 	return s.repo.ListViolationTypes(ctx, actor.SchoolID, includeInactive)
@@ -157,7 +164,7 @@ func (s *Service) RecordViolation(ctx context.Context, actor Actor, in RecordVio
 }
 
 func (s *Service) ListViolations(ctx context.Context, actor Actor, filter ListViolationsFilter) ([]StudentViolation, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return nil, err
 	}
 	return s.repo.ListViolations(ctx, actor.SchoolID, filter)
@@ -212,7 +219,7 @@ func (s *Service) DeleteViolation(ctx context.Context, actor Actor, id int64) er
 }
 
 func (s *Service) GetStudentSummary(ctx context.Context, actor Actor, studentID int64) (StudentSummary, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return StudentSummary{}, err
 	}
 	if studentID <= 0 {
@@ -229,7 +236,7 @@ func (s *Service) GetStudentSummary(ctx context.Context, actor Actor, studentID 
 }
 
 func (s *Service) ListSchoolStudents(ctx context.Context, actor Actor, classID *int64) ([]SchoolStudent, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return nil, err
 	}
 	if classID != nil && *classID > 0 {
@@ -245,7 +252,7 @@ func (s *Service) ListSchoolStudents(ctx context.Context, actor Actor, classID *
 }
 
 func (s *Service) ListWatchlist(ctx context.Context, actor Actor, minPoints int64) ([]WatchlistStudent, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return nil, err
 	}
 	if minPoints < 0 {
@@ -288,7 +295,7 @@ func (s *Service) CreateInspection(ctx context.Context, actor Actor, in CreateIn
 }
 
 func (s *Service) ListInspections(ctx context.Context, actor Actor, filter ListInspectionsFilter) ([]DisciplineInspection, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return nil, err
 	}
 	return s.repo.ListInspections(ctx, actor.SchoolID, filter)
@@ -351,7 +358,7 @@ func (s *Service) DeleteInspection(ctx context.Context, actor Actor, id int64) e
 }
 
 func (s *Service) ListClassStudents(ctx context.Context, actor Actor, classID int64) ([]ClassStudent, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return nil, err
 	}
 	if classID <= 0 {
@@ -368,7 +375,7 @@ func (s *Service) ListClassStudents(ctx context.Context, actor Actor, classID in
 }
 
 func (s *Service) ListCounselingRecords(ctx context.Context, actor Actor, filter ListCounselingFilter) ([]CounselingRecord, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return nil, err
 	}
 	return s.repo.ListCounselingRecords(ctx, actor.SchoolID, filter)
@@ -447,7 +454,7 @@ func (s *Service) DeleteCounselingRecord(ctx context.Context, actor Actor, id, e
 }
 
 func (s *Service) ListParentSummons(ctx context.Context, actor Actor, filter ListSummonsFilter) ([]ParentSummons, error) {
-	if err := s.authorize(actor); err != nil {
+	if err := s.authorizeRead(actor); err != nil {
 		return nil, err
 	}
 	return s.repo.ListParentSummons(ctx, actor.SchoolID, filter)
