@@ -19,7 +19,7 @@ Status kode: **tidak ada perubahan kode Go**. Yang ditambahkan hanya 1 file seed
 | File seed baru | `db/seed/master-students.sql` (335 baris, **untracked**, belum di-commit) |
 | Akun login baru | 12 guru wali kelas (`guru1a`–`guru6b`) |
 | Akun admin | `admin1` (role `admin`) |
-| Tahun ajaran aktif | `2026/2027` ganjil (id `6`) |
+| Tahun ajaran aktif | `2026/2027` ganjil (id `1`) — milik `demo.sql` |
 
 ---
 
@@ -34,23 +34,29 @@ Status kode: **tidak ada perubahan kode Go**. Yang ditambahkan hanya 1 file seed
 | `kepsek1` | `kepala_sekolah` | Baca recap siswa & staff |
 | `kesiswaan1` | `kesiswaan` | Semua `/v1/discipline/*` |
 | `guru1` | `guru` | ⚠️ data demo lama — **tidak bisa dipakai** (lihat §2.1) |
-| `guru1a` | `guru` | Wali kelas **1A** (baru) |
-| `guru1b` | `guru` | Wali kelas **1B** |
-| `guru2a` | `guru` | Wali kelas **2A** |
-| `guru2b` | `guru` | Wali kelas **2B** |
-| `guru3a` | `guru` | Wali kelas **3A** |
-| `guru3b` | `guru` | Wali kelas **3B** |
-| `guru4a` | `guru` | Wali kelas **4A** |
-| `guru4b` | `guru` | Wali kelas **4B** |
-| `guru5a` | `guru` | Wali kelas **5A** |
-| `guru5b` | `guru` | Wali kelas **5B** |
-| `guru6a` | `guru` | Wali kelas **6A** |
-| `guru6b` | `guru` | Wali kelas **6B** |
+| `guru1a` | `guru` | Wali kelas **1A2** |
+| `guru1b` | `guru` | Wali kelas **1B2** |
+| `guru2a` | `guru` | Wali kelas **2A2** |
+| `guru2b` | `guru` | Wali kelas **2B2** |
+| `guru3a` | `guru` | Wali kelas **3A2** |
+| `guru3b` | `guru` | Wali kelas **3B2** |
+| `guru4a` | `guru` | Wali kelas **4A2** |
+| `guru4b` | `guru` | Wali kelas **4B2** |
+| `guru5a` | `guru` | Wali kelas **5A2** |
+| `guru5b` | `guru` | Wali kelas **5B2** |
+| `guru6a` | `guru` | Wali kelas **6A2** |
+| `guru6b` | `guru` | Wali kelas **6B2** |
 
 **Total 17 akun.**
 
 > Pola: `guru<tingkat><A|B>` = wali kelas kelas itu. Jadi untuk testing sebagai
-> wali kelas 3A, login `guru3a`.
+> wali kelas 3A2, login `guru3a`.
+>
+> **Kenapa nama kelas pakai akhiran `2`?** Kelas ada di tahun ajaran aktif
+> `2026/2027`, dan `demo.sql` sudah punya kelas `1A` di tahun yang sama. Nama
+> kelas harus unik per tahun ajaran (`uq_classes_nama`), jadi kelas seed pakai
+> `1A2`..`6B2` supaya tidak menimpa kelas demo. Prefix NIS siswa tetap 2 karakter
+> (`1A01`, `3A07`, dst — lihat §4).
 
 ### 2.1 Akun guru yang siap ditest
 
@@ -63,21 +69,21 @@ Status kode: **tidak ada perubahan kode Go**. Yang ditambahkan hanya 1 file seed
 
 | Username | Kelas | class_id | Jumlah siswa | Mapel diampu |
 |---|---|---|---|---|
-| `guru1a` | 1A | 4 | 24 | 10 |
-| `guru1b` | 1B | 5 | 24 | 10 |
-| `guru2a` | 2A | 6 | 24 | 10 |
-| `guru2b` | 2B | 7 | 24 | 10 |
-| `guru3a` | 3A | 8 | 24 | 10 |
-| `guru3b` | 3B | 9 | 24 | 10 |
-| `guru4a` | 4A | 10 | 24 | 10 |
-| `guru4b` | 4B | 11 | 24 | 10 |
-| `guru5a` | 5A | 12 | 24 | 10 |
-| `guru5b` | 5B | 13 | 24 | 10 |
-| `guru6a` | 6A | 14 | 24 | 10 |
-| `guru6b` | 6B | 15 | 25\* | 10 |
+| `guru1a` | 1A2 | 2 | 24 | 10 |
+| `guru1b` | 1B2 | 3 | 24 | 10 |
+| `guru2a` | 2A2 | 4 | 24 | 10 |
+| `guru2b` | 2B2 | 5 | 24 | 10 |
+| `guru3a` | 3A2 | 6 | 24 | 10 |
+| `guru3b` | 3B2 | 7 | 24 | 10 |
+| `guru4a` | 4A2 | 8 | 24 | 10 |
+| `guru4b` | 4B2 | 9 | 24 | 10 |
+| `guru5a` | 5A2 | 10 | 24 | 10 |
+| `guru5b` | 5B2 | 11 | 24 | 10 |
+| `guru6a` | 6A2 | 12 | 24 | 10 |
+| `guru6b` | 6B2 | 13 | 24 | 10 |
 
-> \* 6B berisi 24 siswa seed + **1 siswa manual** (`nis 152424`, `nama "nunung"`)
-> yang didaftarkan di luar seed. Gunakan kelas lain kalau butuh angka rapi 24.
+> Semua kelas seed berisi tepat **24 siswa aktif** — angka rapi untuk E2E.
+> (Data yang tertimpa manual di luar seed sudah tidak ada setelah DB di-reset.)
 
 > **`guru1` jangan dipakai.** Dia punya 1 kelas demo di tahun ajaran lama yang
 > `is_demo=true`, dan query API menyembunyikan tahun ajaran demo. Hasilnya
@@ -86,12 +92,12 @@ Status kode: **tidak ada perubahan kode Go**. Yang ditambahkan hanya 1 file seed
 
 ### 2.2 Alur presensi yang sudah diverifikasi berfungsi
 
-Diuji dengan `guru3a` (kelas 3A, `class_id=8`):
+Diuji dengan `guru3a` (kelas 3A2, `class_id=6`):
 
 ```
 POST /v1/auth/login                       -> 200, dapat token
-GET  /v1/homeroom/students                -> 200, 24 siswa kelas 3A
-GET  /v1/classes                          -> 200, hanya kelas 3A (terisolasi)
+GET  /v1/homeroom/students                -> 200, 24 siswa kelas 3A2
+GET  /v1/classes                          -> 200, hanya kelas 3A2 (terisolasi)
 POST /v1/attendance-sessions              -> 201, id sesi baru
 GET  /v1/attendance-sessions/:id          -> 200, 24 siswa + revision
 PUT  /v1/attendance-sessions/:id/attendances -> 200, revision naik 0 -> 1
@@ -103,7 +109,7 @@ GET  /v1/staff/attendance/me              -> 200
 Payload yang perlu diperhatikan:
 
 - `POST /v1/attendance-sessions`
-  `{"class_id":8,"tanggal":"2026-12-16"}` — tambah `"class_subject_id":42`
+  `{"class_id":6,"tanggal":"2026-12-16"}` — tambah `"class_subject_id":42`
   untuk presensi per-mapel.
 - `PUT /v1/attendance-sessions/:id/attendances`
   `{"attendances":[{"student_id":328,"status":"sakit","revision":0}]}`
@@ -111,18 +117,11 @@ Payload yang perlu diperhatikan:
   (`attendances[].revision`). Tanpa itu dapat `422 invalid_revision`.
   Status valid: `hadir`, `sakit`, `izin`, `alpa`.
 
-**Isolasi antar kelas sudah bekerja:** `guru4a` mencoba buat sesi untuk kelas 3A
-(`class_id=8`) → `403 "not allowed to record attendance for this class"`.
+**Isolasi antar kelas sudah bekerja:** `guru4a` mencoba buat sesi untuk kelas 3A2
+(`class_id=6`) → `403 "not allowed to record attendance for this class"`.
 
-**Ada 1 sesi contoh yang sudah terisi** di DB untuk dilihat frontend:
-
-| Field | Nilai |
-|---|---|
-| `session_id` | `1270` |
-| kelas | 3A (`class_id=8`), presensi harian (`class_subject_id=null`) |
-| tanggal | `2026-12-16` |
-| status | `is_locked = true` |
-| isi | 24 siswa: 19 `hadir`, 3 `sakit`, 2 `izin` |
+**Sesi contoh tidak lagi ada di DB** (DB di-reset saat perbaikan seed). Buat
+sendiri lewat alur di atas — datanya deterministik dan siap dipakai.
 
 Cara login:
 
@@ -141,26 +140,32 @@ Response berisi `data.token`, kirim di header `Authorization: Bearer <token>`.
 ### Tahun ajaran
 | id | nama | semester | aktif | is_demo |
 |---|---|---|---|---|
-| 6 | `2026/2027` | `ganjil` | ✅ | `false` |
+| 1 | `2026/2027` | `ganjil` | ✅ | `false` |
 
+> Tahun ajaran aktif ini berasal dari `demo.sql` dan dipakai bersama oleh kelas
+> demo (`1A`) dan kelas seed (`1A2`..`6B2`). Hanya ada satu tahun aktif per
+> sekolah (`uq_academic_years_active`), dan query homeroom/presensi memfilter
+> `ay.is_active` — makanya seed ikut menumpang di tahun ini.
 > `is_demo=false` penting: tahun ajaran demo disembunyikan dari API
 > (`NOT ay.is_demo` di query). Tahun ini yang muncul di semua layar master data.
 
-### Kelas (12, satu periode, masing-masing punya wali kelas)
+### Kelas (12 kelas seed + 1 kelas demo, satu periode, masing-masing punya wali kelas)
 | id | nama_kelas | tingkat | wali kelas | username | siswa |
 |---|---|---|---|---|---|
-| 4 | 1A | 1 | Ibu Ratna Kusuma | `guru1a` | 24 |
-| 5 | 1B | 1 | Bapak Dedi Kurniawan | `guru1b` | 24 |
-| 6 | 2A | 2 | Ibu Siti Nurhaliza | `guru2a` | 24 |
-| 7 | 2B | 2 | Bapak Agus Setiawan | `guru2b` | 24 |
-| 8 | 3A | 3 | Ibu Dewi Anggraini | `guru3a` | 24 |
-| 9 | 3B | 3 | Bapak Rudi Hartono | `guru3b` | 24 |
-| 10 | 4A | 4 | Ibu Lestari Wulandari | `guru4a` | 24 |
-| 11 | 4B | 4 | Bapak Joko Prasetyo | `guru4b` | 24 |
-| 12 | 5A | 5 | Ibu Maya Sari Dewi | `guru5a` | 24 |
-| 13 | 5B | 5 | Bapak Hendra Gunawan | `guru5b` | 24 |
-| 14 | 6A | 6 | Ibu Fitri Handayani | `guru6a` | 24 |
-| 15 | 6B | 6 | Bapak Bambang Sutrisno | `guru6b` | 24 |
+| 2 | 1A2 | 1 | Ibu Ratna Kusuma | `guru1a` | 24 |
+| 3 | 1B2 | 1 | Bapak Dedi Kurniawan | `guru1b` | 24 |
+| 4 | 2A2 | 2 | Ibu Siti Nurhaliza | `guru2a` | 24 |
+| 5 | 2B2 | 2 | Bapak Agus Setiawan | `guru2b` | 24 |
+| 6 | 3A2 | 3 | Ibu Dewi Anggraini | `guru3a` | 24 |
+| 7 | 3B2 | 3 | Bapak Rudi Hartono | `guru3b` | 24 |
+| 8 | 4A2 | 4 | Ibu Lestari Wulandari | `guru4a` | 24 |
+| 9 | 4B2 | 4 | Bapak Joko Prasetyo | `guru4b` | 24 |
+| 10 | 5A2 | 5 | Ibu Maya Sari Dewi | `guru5a` | 24 |
+| 11 | 5B2 | 5 | Bapak Hendra Gunawan | `guru5b` | 24 |
+| 12 | 6A2 | 6 | Ibu Fitri Handayani | `guru6a` | 24 |
+| 13 | 6B2 | 6 | Bapak Bambang Sutrisno | `guru6b` | 24 |
+
+> Plus 1 kelas demo: id `1`, nama `1A`, wali `guru1`, 3 siswa (dari `demo.sql`).
 
 ### Mapel (10, milik sekolah `school_id=1`)
 `MTK` Matematika · `BIN` Bahasa Indonesia · `IPA` Ilmu Pengetahuan Alam ·
@@ -175,7 +180,7 @@ Response berisi `data.token`, kirim di header `Authorization: Bearer <token>`.
 
 Format identifier:
 
-| Field | Format | Contoh (kelas 3A, urutan 7) |
+| Field | Format | Contoh (kelas 3A2, urutan 7) |
 |---|---|---|
 | `nis` | `<tingkat><A\|B><2 digit>` | `3A07` |
 | `nisn` | `01<tingkat><kode><2 digit>` 10 digit | `0103000107` |
@@ -183,7 +188,7 @@ Format identifier:
 | `jenis_kelamin` | `L` / `P` | `P` |
 | `no_hp_ortu` | `0812` + 8 digit | `081201030008` |
 
-**Contoh siswa kelas 3A (class_id = 8):**
+**Contoh siswa kelas 3A2 (class_id = 6):**
 
 | nis | nisn | nama | JK |
 |---|---|---|---|
@@ -198,7 +203,9 @@ Format identifier:
 
 Data seed **bukan** angka acak yang terpisah. Yang dijaga:
 
-1. **NIS ↔ kelas**: prefix NIS selalu sama dengan nama kelas. `3A07` pasti ada di kelas `3A`.
+1. **NIS ↔ kelas**: prefix NIS (2 karakter) = nama kelas tanpa akhiran `2`.
+   `3A07` ada di kelas `3A2`. (Nama kelas diberi akhiran `2` supaya tidak bentrok
+   dengan kelas demo `1A` di tahun ajaran yang sama.)
 2. **NIS ↔ NISN**: keduanya diturunkan dari indeks yang sama, jadi tidak bisa melenceng.
 3. **Siswa ↔ enrollment**: setiap siswa seed punya **tepat 1** enrollment `status='aktif'`,
    di kelas sesuai prefix NIS-nya.
@@ -252,10 +259,10 @@ Base URL: `http://localhost:8080`
 
 ```bash
 # admin1 -> master data
-GET /v1/master-data        -> 200, academic_years: 1, classes: 12 (wali terisi), subjects: 10, assignments: 120, holidays: 4
+GET /v1/master-data        -> 200, academic_years: 1, classes: 13 (12 seed + 1 demo), subjects: 11, assignments: 121, holidays: 4
 
-# guru3a -> siswa kelas 3A
-GET /v1/homeroom/students  -> 200, 24 siswa kelas 3A (nis 3A01..3A24)
+# guru3a -> siswa kelas 3A2
+GET /v1/homeroom/students  -> 200, 24 siswa kelas 3A2 (nis 3A01..3A24)
 ```
 
 ---
@@ -308,11 +315,11 @@ Semua perubahan bersifat **data**, bukan skema. Tidak ada migrasi baru.
 
 | Tabel | Perubahan |
 |---|---|
-| `academic_years` | +1 baris: `2026/2027` ganjil, `is_active=true`, `is_demo=false` (id 6) |
+| `academic_years` | tidak ada baris baru — seed menumpang tahun aktif `2026/2027` ganjil (id 1) dari `demo.sql` |
 | `users` | +13 baris: `admin1` + 12 guru `guru1a`..`guru6b` |
 | `user_roles` | +13 baris (admin1 -> admin; 12 guru -> guru) |
 | `staff` | +12 baris wali kelas (NIP `202601A`..`202606B`), masing-masing ter-link ke user-nya |
-| `classes` | +12 baris kelas `1A`..`6B` untuk tahun ajaran aktif, dengan `wali_kelas_id` terisi |
+| `classes` | +12 baris kelas `1A2`..`6B2` di tahun ajaran aktif, dengan `wali_kelas_id` terisi |
 | `subjects` | +10 baris mapel milik `school_id=1` |
 | `class_subjects` | +120 baris penugasan mapel per kelas |
 | `holidays` | +4 baris hari libur |
@@ -320,8 +327,9 @@ Semua perubahan bersifat **data**, bukan skema. Tidak ada migrasi baru.
 | `class_enrollments` | +288 baris enrollment `aktif` (tiap siswa 1) |
 
 Total setelah `make dev` di DB bersih: **291 siswa** (288 seed + 3 demo),
-**12 kelas**, **11 mapel** (10 seed + 1 demo), **291 enrollment aktif**,
-**16 users** + `admin1` = 17.
+**13 kelas** (12 seed + 1 demo), **11 mapel** (10 seed + 1 demo),
+**121 penugasan** (120 seed + 1 demo), **291 enrollment aktif**,
+**16 staff** + 1 admin = **17 users**.
 
 ---
 
@@ -339,7 +347,18 @@ Total setelah `make dev` di DB bersih: **291 siswa** (288 seed + 3 demo),
 
 3. **`make dev` sekarang auto-seed** (lihat §6). Aman diulang — idempotent.
 
-4. **Server dev** dijalankan background dari sesi ini (log `/tmp/laptop-sim2.log`).
+4. **Kelas seed berakhiran `2`** (`1A2`..`6B2`) karena kelas demo `1A` sudah
+   menempati tahun ajaran aktif yang sama. Jangan kaget melihat nama kelas dengan
+   akhiran `2` — itu disengaja. NIS siswa tetap 2 karakter (`3A07`).
+
+5. **`make test-integration` butuh DB demo-only.** Integration test (attendance,
+   recap, dispensation) ditulis dengan asumsi DB hanya berisi `demo.sql`.
+   Menjalankannya di DB yang sudah di-`make dev` (berisi seed master data)
+   membuat beberapa test gagal karena jumlah barisnya lebih banyak. Untuk
+   integration test: pakai DB bersih + migrate + `demo.sql` + `demo-roles.sql`
+   saja.
+
+6. **Server dev** dijalankan background dari sesi ini (log `/tmp/makedev-final.log`).
    Kalau mati, nyalakan ulang dengan `make dev`.
 
 ---
@@ -348,10 +367,13 @@ Total setelah `make dev` di DB bersih: **291 siswa** (288 seed + 3 demo),
 
 ```
 M  Makefile                         <- target baru `seed`, dipanggil dari `dev`
-M  .gitignore                        <- AGENTS.md masuk gitignore
-M  AGENTS.md                         <- aturan vin/ dihapus, di-untrack dari git
-?? db/seed/master-students.sql       <- BARU: seed master data + siswa
-?? docs/FE-E2E-SEED-HANDOFF.md       <- BARU: dokumen ini
+M  .gitignore                       <- AGENTS.md masuk gitignore
+M  AGENTS.md                        <- aturan vin/ dihapus, di-untrack dari git
+A  db/seed/master-students.sql      <- BARU: seed master data + siswa
+A  docs/FE-E2E-SEED-HANDOFF.md      <- BARU: dokumen ini
+M  internal/recap/repository_integration_test.go
+                                     <- longgarkan asumsi "4 staff demo" agar
+                                        tahan terhadap seed tambahan
 ```
 
-Tidak ada perubahan kode Go. Di-commit langsung ke branch `staging`.
+Di-commit langsung ke branch `staging`.

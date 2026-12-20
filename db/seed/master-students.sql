@@ -31,14 +31,37 @@
 BEGIN;
 
 -- ---------------------------------------------------------------- academic year
--- is_demo stays FALSE: 000016 archives the fixed demo periods, and a demo year
--- is forced inactive by chk_demo_academic_year_inactive, which would hide it
--- from every master-data screen.
+-- The seeded classes live in the school's ACTIVE period: the homeroom/attendance
+-- queries filter on ay.is_active (db/query/attendance.sql), and only one year may
+-- be active per school (uq_academic_years_active). demo.sql activates 2026/2027,
+-- so the seed reuses it. If no active non-demo year exists (e.g. a bare migrated
+-- database without demo.sql), one is created here so the rest of the seed has a
+-- period to hang off.
+--
+-- is_demo stays FALSE: 000016 archives the fixed demo periods, and a demo year is
+-- forced inactive by chk_demo_academic_year_inactive, which would hide it from
+-- every master-data screen.
 INSERT INTO academic_years (school_id, nama, semester, tgl_mulai, tgl_selesai, is_active)
-VALUES (1, '2026/2027', 'ganjil', DATE '2026-07-01', DATE '2026-12-31', TRUE)
-ON CONFLICT (school_id, nama, semester) WHERE NOT is_demo DO UPDATE
-SET tgl_mulai = EXCLUDED.tgl_mulai,
-    tgl_selesai = EXCLUDED.tgl_selesai;
+SELECT 1, '2026/2027', 'ganjil', DATE '2026-07-01', DATE '2026-12-31', TRUE
+WHERE NOT EXISTS (
+    SELECT 1 FROM academic_years ay
+    WHERE ay.school_id = 1 AND ay.is_active AND NOT ay.is_demo
+)
+  AND NOT EXISTS (
+    SELECT 1 FROM academic_years ay
+    WHERE ay.school_id = 1 AND ay.nama = '2026/2027' AND ay.semester = 'ganjil' AND NOT ay.is_demo
+)
+ON CONFLICT (school_id, nama, semester) WHERE NOT is_demo DO NOTHING;
+
+-- If the 2026/2027 row already exists but nothing is active (a re-run after a
+-- manual deactivation), promote it rather than insert a duplicate.
+UPDATE academic_years ay
+SET is_active = TRUE
+WHERE ay.school_id = 1 AND ay.nama = '2026/2027' AND ay.semester = 'ganjil' AND NOT ay.is_demo
+  AND NOT ay.is_active
+  AND NOT EXISTS (
+      SELECT 1 FROM academic_years a WHERE a.school_id = 1 AND a.is_active AND NOT a.is_demo
+  );
 
 -- -------------------------------------------------------------- admin account
 -- admin1 (role admin) is the account that can read /v1/master-data and the
@@ -135,20 +158,28 @@ END
 $$;
 
 -- ------------------------------------------------------------------------ classes
+-- The classes live in the school's ACTIVE year because the homeroom and
+-- attendance queries filter on ay.is_active (attendance.sql), and only one year
+-- may be active per school (uq_academic_years_active). demo.sql already
+-- activates 2026/2027 and owns class `1A` there, and class names must be unique
+-- per year (uq_classes_nama) — so the seeded classes carry a trailing `2`:
+-- 1A2, 1B2, ... 6B2. Students still get the compact 2-char NIS prefix (1A01),
+-- see seed_roster below.
+--
 -- wali_kelas_id resolved from the NIP above, so the homeroom link is real data,
 -- not a hardcoded id. Each teacher is used once per period by construction.
 INSERT INTO classes (academic_year_id, wali_kelas_id, nama_kelas, tingkat)
 SELECT ay.id, st.id, k.nama_kelas, k.tingkat
 FROM (VALUES
-    (1, 'A', '1A'), (1, 'B', '1B'),
-    (2, 'A', '2A'), (2, 'B', '2B'),
-    (3, 'A', '3A'), (3, 'B', '3B'),
-    (4, 'A', '4A'), (4, 'B', '4B'),
-    (5, 'A', '5A'), (5, 'B', '5B'),
-    (6, 'A', '6A'), (6, 'B', '6B')
+    (1, 'A', '1A2'), (1, 'B', '1B2'),
+    (2, 'A', '2A2'), (2, 'B', '2B2'),
+    (3, 'A', '3A2'), (3, 'B', '3B2'),
+    (4, 'A', '4A2'), (4, 'B', '4B2'),
+    (5, 'A', '5A2'), (5, 'B', '5B2'),
+    (6, 'A', '6A2'), (6, 'B', '6B2')
 ) AS k(tingkat, suffix, nama_kelas)
 JOIN academic_years ay
-    ON ay.school_id = 1 AND ay.nama = '2026/2027' AND ay.semester = 'ganjil' AND NOT ay.is_demo
+    ON ay.school_id = 1 AND ay.is_active AND NOT ay.is_demo
 JOIN staff st
     ON st.nip = '2026' || lpad(k.tingkat::text, 2, '0') || k.suffix
 ON CONFLICT (academic_year_id, nama_kelas) DO UPDATE
@@ -201,15 +232,20 @@ WHERE sb.school_id = 1
 -- ------------------------------------------------------------ subject assignments
 -- Every class teaches every subject; the homeroom teacher is the teacher of
 -- record. Deterministic and unique on (class_id, subject_id).
+-- Scoped to the seeded classes (the `*2` names) so the demo class 1A in the same
+-- active year keeps its original single subject assignment.
 INSERT INTO class_subjects (class_id, subject_id, teacher_id)
 SELECT c.id, sb.id, c.wali_kelas_id
 FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id AND ay.school_id = 1 AND NOT ay.is_demo
 JOIN subjects sb ON sb.school_id = 1
 WHERE c.wali_kelas_id IS NOT NULL
+  AND c.nama_kelas ~ '^[1-6][AB]2$'
 ON CONFLICT (class_id, subject_id) DO NOTHING;
 
 -- ------------------------------------------------------------------------ holidays
+-- The dates fall inside the active 2026/2027 period. demo.sql seeds no holidays,
+-- so there is nothing to collide with; the ON CONFLICT keeps re-runs quiet.
 INSERT INTO holidays (academic_year_id, tanggal, keterangan, jenis)
 SELECT ay.id, h.tanggal, h.keterangan, h.jenis
 FROM (VALUES
@@ -219,7 +255,7 @@ FROM (VALUES
     (DATE '2026-10-05', 'Libur semester ganjil',               'sekolah')
 ) AS h(tanggal, keterangan, jenis)
 JOIN academic_years ay
-    ON ay.school_id = 1 AND ay.nama = '2026/2027' AND ay.semester = 'ganjil' AND NOT ay.is_demo
+    ON ay.school_id = 1 AND ay.is_active AND NOT ay.is_demo
 ON CONFLICT (academic_year_id, tanggal) DO NOTHING;
 
 -- ------------------------------------------------------------------------ students
@@ -242,12 +278,12 @@ WITH roster AS (
            CASE WHEN i.idx % 2 = 0 THEN 'L' ELSE 'P' END AS jenis_kelamin,
            i.idx AS seq
     FROM (VALUES
-        ('1A', 1, 'A'), ('1B', 1, 'B'),
-        ('2A', 2, 'A'), ('2B', 2, 'B'),
-        ('3A', 3, 'A'), ('3B', 3, 'B'),
-        ('4A', 4, 'A'), ('4B', 4, 'B'),
-        ('5A', 5, 'A'), ('5B', 5, 'B'),
-        ('6A', 6, 'A'), ('6B', 6, 'B')
+        ('1A2', 1, 'A'), ('1B2', 1, 'B'),
+        ('2A2', 2, 'A'), ('2B2', 2, 'B'),
+        ('3A2', 3, 'A'), ('3B2', 3, 'B'),
+        ('4A2', 4, 'A'), ('4B2', 4, 'B'),
+        ('5A2', 5, 'A'), ('5B2', 5, 'B'),
+        ('6A2', 6, 'A'), ('6B2', 6, 'B')
     ) AS k(nama_kelas, tingkat, suffix)
     CROSS JOIN LATERAL generate_series(1, 24) AS i(idx)
 )
@@ -286,14 +322,15 @@ WHERE s.school_id = 1
 -- --------------------------------------------------------------------- enrollments
 -- One active enrollment per student, in the class encoded in their NIS prefix.
 -- tgl_masuk uses the academic year start so attendance dates line up.
+-- The seeded class name is the 2-char NIS prefix plus the trailing `2` (1A -> 1A2).
 INSERT INTO class_enrollments (class_id, student_id, status, tgl_masuk)
 SELECT c.id, s.id, 'aktif', ay.tgl_mulai
 FROM students s
 JOIN academic_years ay
-    ON ay.school_id = 1 AND ay.nama = '2026/2027' AND ay.semester = 'ganjil' AND NOT ay.is_demo
+    ON ay.school_id = 1 AND ay.is_active AND NOT ay.is_demo
 JOIN classes c
     ON c.academic_year_id = ay.id
-   AND c.nama_kelas = substring(s.nis FROM 1 FOR 2)
+   AND c.nama_kelas = substring(s.nis FROM 1 FOR 2) || '2'
 WHERE s.school_id = 1
   AND s.nis ~ '^[1-6][AB][0-9]{2}$'
   AND NOT EXISTS (
