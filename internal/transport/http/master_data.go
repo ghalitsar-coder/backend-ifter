@@ -24,18 +24,30 @@ type masterDataHandler struct {
 func (h *masterDataHandler) mount(secured *gin.RouterGroup) {
 	routes := secured.Group("/master-data", middleware.RequireRoles("admin"))
 	routes.GET("", h.overview)
+	routes.PUT("/school", h.updateSchool)
 	routes.POST("/academic-years", masterCreate(h, h.academic.CreateAcademicYear))
+	routes.PUT("/academic-years/:id", masterUpdate(h, h.academic.UpdateAcademicYear))
+	routes.DELETE("/academic-years/:id", masterDelete(h, h.academic.DeleteAcademicYear))
 	routes.PUT("/academic-years/:id/active", h.activateAcademicYear)
 	routes.POST("/classes", masterCreate(h, h.academic.CreateClass))
+	routes.PUT("/classes/:id", masterUpdate(h, h.academic.UpdateClass))
+	routes.DELETE("/classes/:id", masterDelete(h, h.academic.DeleteClass))
 	routes.PUT("/classes/:id/homeroom", masterUpdate(h, h.setHomeroom))
+	routes.DELETE("/classes/:id/subjects/:subject_id", h.unassignSubject)
 	routes.POST("/students", masterCreate(h, h.people.CreateStudent))
+	routes.PUT("/students/:id", masterUpdate(h, h.people.UpdateStudent))
+	routes.DELETE("/students/:id", masterDelete(h, h.people.DeactivateStudent))
 	routes.PUT("/students/:id/enrollment", masterUpdate(h, h.people.ChangeEnrollment))
 	routes.POST("/staff", masterCreate(h, h.people.CreateStaff))
+	routes.PUT("/staff/:id", masterUpdate(h, h.people.UpdateStaffProfile))
 	routes.PUT("/staff/:id/access", masterUpdate(h, h.people.UpdateStaffAccess))
 	routes.POST("/staff/:id/password-reset", h.resetStaffPassword)
 	routes.POST("/subjects", masterCreate(h, h.academic.CreateSubject))
+	routes.PUT("/subjects/:id", masterUpdate(h, h.academic.UpdateSubject))
 	routes.PUT("/classes/:id/subjects/:subject_id", h.assignSubject)
 	routes.POST("/holidays", masterCreate(h, h.academic.CreateHoliday))
+	routes.PUT("/holidays/:id", masterUpdate(h, h.academic.UpdateHoliday))
+	routes.DELETE("/holidays/:id", masterDelete(h, h.academic.DeleteHoliday))
 }
 
 func (h *masterDataHandler) resetStaffPassword(c *gin.Context) {
@@ -79,6 +91,33 @@ func (h *masterDataHandler) overview(c *gin.Context) {
 		Students []masterdata.Student `json:"students"`
 		Staff    []masterdata.Staff   `json:"staff"`
 	}{AcademicOverview: academic, Students: students, Staff: staff})
+}
+
+func (h *masterDataHandler) updateSchool(c *gin.Context) {
+	input, ok := readMasterInput[masterdata.SchoolUpdateInput](c)
+	if !ok {
+		return
+	}
+	claims, _ := middleware.CurrentClaims(c)
+	school, err := h.academic.UpdateSchool(c.Request.Context(), claims.SchoolID, input)
+	h.respond(c, http.StatusOK, school, err)
+}
+
+func (h *masterDataHandler) unassignSubject(c *gin.Context) {
+	classID, ok := parsePositiveID(c, "id")
+	if !ok {
+		return
+	}
+	subjectID, ok := parsePositiveID(c, "subject_id")
+	if !ok {
+		return
+	}
+	claims, _ := middleware.CurrentClaims(c)
+	err := h.academic.UnassignSubject(c.Request.Context(), claims.SchoolID, classID, subjectID)
+	h.respond(c, http.StatusOK, struct {
+		ClassID   int64 `json:"class_id"`
+		SubjectID int64 `json:"subject_id"`
+	}{ClassID: classID, SubjectID: subjectID}, err)
 }
 
 func (h *masterDataHandler) activateAcademicYear(c *gin.Context) {
@@ -151,6 +190,18 @@ func masterUpdate[I, O any](h *masterDataHandler, update func(context.Context, i
 		}
 		claims, _ := middleware.CurrentClaims(c)
 		value, err := update(c.Request.Context(), claims.SchoolID, id, input)
+		h.respond(c, http.StatusOK, value, err)
+	}
+}
+
+func masterDelete[O any](h *masterDataHandler, remove func(context.Context, int64, int64) (O, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := parsePositiveID(c, "id")
+		if !ok {
+			return
+		}
+		claims, _ := middleware.CurrentClaims(c)
+		value, err := remove(c.Request.Context(), claims.SchoolID, id)
 		h.respond(c, http.StatusOK, value, err)
 	}
 }

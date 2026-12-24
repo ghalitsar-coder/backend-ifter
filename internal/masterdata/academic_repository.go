@@ -99,7 +99,7 @@ func (r *AcademicRepository) SetHomeroom(ctx context.Context, schoolID, classID 
 func (r *AcademicRepository) CreateSubject(ctx context.Context, schoolID int64, in SubjectInput) (Subject, error) {
 	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Subject, error) {
 		row, err := q.InsertMasterSubject(ctx, db.InsertMasterSubjectParams{SchoolID: schoolID, Kode: in.Kode, Nama: in.Nama})
-		return Subject{ID: row.ID, Kode: row.Kode, Nama: row.Nama}, err
+		return Subject{ID: row.ID, Kode: row.Kode, Nama: row.Nama, IsActive: row.IsActive, IsShared: row.SchoolID == nil}, err
 	})
 }
 
@@ -156,6 +156,151 @@ func (r *AcademicRepository) CreateHoliday(ctx context.Context, schoolID int64, 
 	})
 }
 
+func (r *AcademicRepository) UpdateSchool(ctx context.Context, schoolID int64, in SchoolUpdateInput) (AcademicSchool, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (AcademicSchool, error) {
+		row, err := q.UpdateMasterSchool(ctx, db.UpdateMasterSchoolParams{
+			SchoolID: schoolID, Nama: in.Nama, Jenjang: in.Jenjang, TimeZone: in.TimeZone,
+		})
+		if err != nil {
+			return AcademicSchool{}, err
+		}
+		return AcademicSchool{ID: row.ID, Nama: row.Nama, Jenjang: row.Jenjang, TimeZone: row.TimeZone}, nil
+	})
+}
+
+func (r *AcademicRepository) UpdateAcademicYear(ctx context.Context, schoolID, id int64, in AcademicYearInput, starts, ends time.Time) (AcademicYear, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (AcademicYear, error) {
+		if _, err := q.MasterAcademicYearByID(ctx, db.MasterAcademicYearByIDParams{ID: id, SchoolID: schoolID}); err != nil {
+			return AcademicYear{}, err
+		}
+		row, err := q.UpdateMasterAcademicYear(ctx, db.UpdateMasterAcademicYearParams{
+			ID: id, SchoolID: schoolID, Nama: in.Nama, Semester: in.Semester, TglMulai: starts, TglSelesai: ends,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AcademicYear{}, fmt.Errorf("%w: term dates overlap", ErrConflict)
+		}
+		return mapAcademicYear(row), err
+	})
+}
+
+func (r *AcademicRepository) DeleteAcademicYear(ctx context.Context, schoolID, id int64) (AcademicYear, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (AcademicYear, error) {
+		current, err := q.MasterAcademicYearByID(ctx, db.MasterAcademicYearByIDParams{ID: id, SchoolID: schoolID})
+		if err != nil {
+			return AcademicYear{}, err
+		}
+		if current.IsActive {
+			return AcademicYear{}, fmt.Errorf("%w: active term cannot be deleted", ErrConflict)
+		}
+		row, err := q.DeleteMasterAcademicYear(ctx, db.DeleteMasterAcademicYearParams{ID: id, SchoolID: schoolID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AcademicYear{}, fmt.Errorf("%w: term still has classes", ErrConflict)
+		}
+		return mapAcademicYear(row), err
+	})
+}
+
+func (r *AcademicRepository) UpdateClass(ctx context.Context, schoolID, id int64, in ClassUpdateInput) (Class, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Class, error) {
+		row, err := q.UpdateMasterClass(ctx, db.UpdateMasterClassParams{
+			ID: id, SchoolID: schoolID, NamaKelas: in.NamaKelas, Tingkat: in.Tingkat,
+		})
+		return mapClass(row), err
+	})
+}
+
+func (r *AcademicRepository) DeleteClass(ctx context.Context, schoolID, id int64) (Class, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Class, error) {
+		if _, err := q.MasterClassByID(ctx, db.MasterClassByIDParams{ID: id, SchoolID: schoolID}); err != nil {
+			return Class{}, err
+		}
+		row, err := q.DeactivateMasterClass(ctx, db.DeactivateMasterClassParams{ID: id, SchoolID: schoolID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Class{}, fmt.Errorf("%w: class still has active students", ErrConflict)
+		}
+		return mapClass(row), err
+	})
+}
+
+func (r *AcademicRepository) UpdateSubject(ctx context.Context, schoolID, id int64, in SubjectUpdateInput) (Subject, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Subject, error) {
+		row, err := q.UpdateMasterSubject(ctx, db.UpdateMasterSubjectParams{
+			ID: id, SchoolID: &schoolID, Kode: in.Kode, Nama: in.Nama, IsActive: in.IsActive,
+		})
+		if err != nil {
+			return Subject{}, err
+		}
+		return Subject{ID: row.ID, Kode: row.Kode, Nama: row.Nama, IsActive: row.IsActive, IsShared: row.SchoolID == nil}, nil
+	})
+}
+
+func (r *AcademicRepository) UnassignSubject(ctx context.Context, schoolID, classID, subjectID int64) error {
+	_, err := writeAcademic(ctx, r, schoolID, func(q *db.Queries) (struct{}, error) {
+		count, err := q.DeleteMasterSubjectAssignment(ctx, db.DeleteMasterSubjectAssignmentParams{
+			ClassID: classID, SubjectID: subjectID, SchoolID: schoolID,
+		})
+		if err == nil && count == 0 {
+			return struct{}{}, ErrNotFound
+		}
+		return struct{}{}, err
+	})
+	return err
+}
+
+func (r *AcademicRepository) UpdateHoliday(ctx context.Context, schoolID, id int64, in HolidayInput, date time.Time) (Holiday, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Holiday, error) {
+		current, err := q.MasterHolidayByID(ctx, db.MasterHolidayByIDParams{ID: id, SchoolID: schoolID})
+		if err != nil {
+			return Holiday{}, err
+		}
+		year, err := q.MasterAcademicYearByID(ctx, db.MasterAcademicYearByIDParams{ID: in.AcademicYearID, SchoolID: schoolID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Holiday{}, ErrInvalidRelation
+		}
+		if err != nil {
+			return Holiday{}, err
+		}
+		if date.Before(year.TglMulai) || date.After(year.TglSelesai) {
+			return Holiday{}, ErrInvalidRelation
+		}
+		for _, day := range []time.Time{current.Tanggal, date} {
+			locked, err := q.MasterStaffRecapMonthLocked(ctx, db.MasterStaffRecapMonthLockedParams{SchoolID: schoolID, Tanggal: day})
+			if err != nil {
+				return Holiday{}, err
+			}
+			if locked {
+				return Holiday{}, ErrPeriodLocked
+			}
+		}
+		row, err := q.UpdateMasterHoliday(ctx, db.UpdateMasterHolidayParams{
+			ID: id, SchoolID: schoolID, AcademicYearID: in.AcademicYearID,
+			Tanggal: date, Keterangan: in.Keterangan, Jenis: in.Jenis,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Holiday{}, fmt.Errorf("%w: holiday date already exists", ErrConflict)
+		}
+		return mapHoliday(row), err
+	})
+}
+
+func (r *AcademicRepository) DeleteHoliday(ctx context.Context, schoolID, id int64) (Holiday, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Holiday, error) {
+		current, err := q.MasterHolidayByID(ctx, db.MasterHolidayByIDParams{ID: id, SchoolID: schoolID})
+		if err != nil {
+			return Holiday{}, err
+		}
+		locked, err := q.MasterStaffRecapMonthLocked(ctx, db.MasterStaffRecapMonthLockedParams{SchoolID: schoolID, Tanggal: current.Tanggal})
+		if err != nil {
+			return Holiday{}, err
+		}
+		if locked {
+			return Holiday{}, ErrPeriodLocked
+		}
+		row, err := q.DeleteMasterHoliday(ctx, db.DeleteMasterHolidayParams{ID: id, SchoolID: schoolID})
+		return mapHoliday(row), err
+	})
+}
+
 func requireAcademicTeacher(ctx context.Context, q *db.Queries, schoolID, staffID int64) error {
 	eligible, err := q.MasterEligibleTeacher(ctx, db.MasterEligibleTeacherParams{SchoolID: schoolID, StaffID: staffID})
 	if err != nil {
@@ -207,4 +352,8 @@ func mapAcademicYear(row db.AcademicYear) AcademicYear {
 
 func mapClass(row db.Class) Class {
 	return Class{ID: row.ID, AcademicYearID: row.AcademicYearID, NamaKelas: row.NamaKelas, Tingkat: row.Tingkat, WaliKelasID: row.WaliKelasID}
+}
+
+func mapHoliday(row db.Holiday) Holiday {
+	return Holiday{ID: row.ID, AcademicYearID: row.AcademicYearID, Tanggal: row.Tanggal.Format(time.DateOnly), Keterangan: row.Keterangan, Jenis: row.Jenis}
 }

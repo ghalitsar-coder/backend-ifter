@@ -123,3 +123,34 @@ UPDATE users SET is_active = false WHERE id = sqlc.arg(user_id);
 
 -- name: DeactivateStaffProfile :exec
 UPDATE staff SET is_active = false WHERE id = sqlc.arg(staff_id);
+
+-- name: UpdateSchoolMasterStudent :execrows
+UPDATE students st
+SET nis = sqlc.narg(nis)::varchar,
+    nisn = sqlc.narg(nisn)::varchar,
+    nama = sqlc.arg(nama)::varchar,
+    jenis_kelamin = sqlc.arg(jenis_kelamin),
+    no_hp_ortu = sqlc.narg(no_hp_ortu)::varchar
+WHERE st.id = sqlc.arg(student_id) AND st.school_id = sqlc.arg(school_id) AND st.is_active;
+
+-- name: CloseSchoolMasterStudentEnrollments :execrows
+UPDATE class_enrollments e
+SET status = sqlc.arg(status)::varchar
+FROM students st, classes c, academic_years ay
+WHERE e.student_id = st.id AND e.status = 'aktif'
+  AND st.id = sqlc.arg(student_id) AND st.school_id = sqlc.arg(school_id)
+  AND c.id = e.class_id AND ay.id = c.academic_year_id AND ay.school_id = st.school_id;
+
+-- name: DeactivateSchoolMasterStudent :execrows
+UPDATE students st
+SET is_active = FALSE
+WHERE st.id = sqlc.arg(student_id) AND st.school_id = sqlc.arg(school_id) AND st.is_active;
+
+-- name: UpdateSchoolMasterStaffProfile :execrows
+UPDATE staff st
+SET nama = sqlc.arg(nama)::varchar,
+    nip = sqlc.narg(nip)::varchar,
+    jabatan = sqlc.narg(jabatan)::varchar,
+    no_hp = sqlc.narg(no_hp)::varchar
+FROM users u
+WHERE st.user_id = u.id AND st.id = sqlc.arg(staff_id) AND u.school_id = sqlc.arg(school_id);

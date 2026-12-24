@@ -71,6 +71,29 @@ func (q *Queries) CloseSchoolMasterStudentEnrollment(ctx context.Context, arg Cl
 	return result.RowsAffected(), nil
 }
 
+const closeSchoolMasterStudentEnrollments = `-- name: CloseSchoolMasterStudentEnrollments :execrows
+UPDATE class_enrollments e
+SET status = $1::varchar
+FROM students st, classes c, academic_years ay
+WHERE e.student_id = st.id AND e.status = 'aktif'
+  AND st.id = $2 AND st.school_id = $3
+  AND c.id = e.class_id AND ay.id = c.academic_year_id AND ay.school_id = st.school_id
+`
+
+type CloseSchoolMasterStudentEnrollmentsParams struct {
+	Status    string `json:"status"`
+	StudentID int64  `json:"student_id"`
+	SchoolID  *int64 `json:"school_id"`
+}
+
+func (q *Queries) CloseSchoolMasterStudentEnrollments(ctx context.Context, arg CloseSchoolMasterStudentEnrollmentsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeSchoolMasterStudentEnrollments, arg.Status, arg.StudentID, arg.SchoolID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createSchoolMasterStaffProfile = `-- name: CreateSchoolMasterStaffProfile :one
 INSERT INTO staff (user_id, nama, nip, jabatan, no_hp)
 SELECT u.id, $1::varchar, $2::varchar, $3::varchar, $4::varchar
@@ -148,6 +171,25 @@ func (q *Queries) CreateSchoolMasterStudent(ctx context.Context, arg CreateSchoo
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const deactivateSchoolMasterStudent = `-- name: DeactivateSchoolMasterStudent :execrows
+UPDATE students st
+SET is_active = FALSE
+WHERE st.id = $1 AND st.school_id = $2 AND st.is_active
+`
+
+type DeactivateSchoolMasterStudentParams struct {
+	StudentID int64  `json:"student_id"`
+	SchoolID  *int64 `json:"school_id"`
+}
+
+func (q *Queries) DeactivateSchoolMasterStudent(ctx context.Context, arg DeactivateSchoolMasterStudentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deactivateSchoolMasterStudent, arg.StudentID, arg.SchoolID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deactivateStaffProfile = `-- name: DeactivateStaffProfile :exec
@@ -435,6 +477,76 @@ func (q *Queries) ResetSchoolMasterStaffPassword(ctx context.Context, arg ResetS
 		arg.StaffID,
 		arg.SchoolID,
 		arg.ExpectedAuthVersion,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateSchoolMasterStaffProfile = `-- name: UpdateSchoolMasterStaffProfile :execrows
+UPDATE staff st
+SET nama = $1::varchar,
+    nip = $2::varchar,
+    jabatan = $3::varchar,
+    no_hp = $4::varchar
+FROM users u
+WHERE st.user_id = u.id AND st.id = $5 AND u.school_id = $6
+`
+
+type UpdateSchoolMasterStaffProfileParams struct {
+	Nama     string  `json:"nama"`
+	Nip      *string `json:"nip"`
+	Jabatan  *string `json:"jabatan"`
+	NoHp     *string `json:"no_hp"`
+	StaffID  int64   `json:"staff_id"`
+	SchoolID int64   `json:"school_id"`
+}
+
+func (q *Queries) UpdateSchoolMasterStaffProfile(ctx context.Context, arg UpdateSchoolMasterStaffProfileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateSchoolMasterStaffProfile,
+		arg.Nama,
+		arg.Nip,
+		arg.Jabatan,
+		arg.NoHp,
+		arg.StaffID,
+		arg.SchoolID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateSchoolMasterStudent = `-- name: UpdateSchoolMasterStudent :execrows
+UPDATE students st
+SET nis = $1::varchar,
+    nisn = $2::varchar,
+    nama = $3::varchar,
+    jenis_kelamin = $4,
+    no_hp_ortu = $5::varchar
+WHERE st.id = $6 AND st.school_id = $7 AND st.is_active
+`
+
+type UpdateSchoolMasterStudentParams struct {
+	Nis          *string `json:"nis"`
+	Nisn         *string `json:"nisn"`
+	Nama         string  `json:"nama"`
+	JenisKelamin string  `json:"jenis_kelamin"`
+	NoHpOrtu     *string `json:"no_hp_ortu"`
+	StudentID    int64   `json:"student_id"`
+	SchoolID     *int64  `json:"school_id"`
+}
+
+func (q *Queries) UpdateSchoolMasterStudent(ctx context.Context, arg UpdateSchoolMasterStudentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateSchoolMasterStudent,
+		arg.Nis,
+		arg.Nisn,
+		arg.Nama,
+		arg.JenisKelamin,
+		arg.NoHpOrtu,
+		arg.StudentID,
+		arg.SchoolID,
 	)
 	if err != nil {
 		return 0, err
