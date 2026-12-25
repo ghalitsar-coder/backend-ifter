@@ -92,6 +92,16 @@ func (a Actor) CanReadDiscipline() bool {
 	return false
 }
 
+// IsGuru reports whether the authenticated caller holds the guru role.
+func (a Actor) IsGuru() bool {
+	for _, r := range a.Roles {
+		if r == "guru" {
+			return true
+		}
+	}
+	return false
+}
+
 type ViolationType struct {
 	ID          int64     `json:"id"`
 	SchoolID    int64     `json:"school_id"`

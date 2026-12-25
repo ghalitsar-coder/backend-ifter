@@ -65,6 +65,13 @@ type EnrollmentInput struct {
 	ExpectedClassID *int64 `json:"expected_class_id"`
 }
 
+type StaffProfileInput struct {
+	Nama    string  `json:"nama"`
+	NIP     *string `json:"nip"`
+	Jabatan *string `json:"jabatan"`
+	NoHP    *string `json:"no_hp"`
+}
+
 type StaffInput struct {
 	Username string   `json:"username"`
 	Password string   `json:"password"`
@@ -73,13 +80,6 @@ type StaffInput struct {
 	Jabatan  *string  `json:"jabatan"`
 	NoHP     *string  `json:"no_hp"`
 	Roles    []string `json:"roles"`
-}
-
-type StaffProfileInput struct {
-	Nama    string  `json:"nama"`
-	NIP     *string `json:"nip"`
-	Jabatan *string `json:"jabatan"`
-	NoHP    *string `json:"no_hp"`
 }
 
 type StaffPasswordResetInput struct {

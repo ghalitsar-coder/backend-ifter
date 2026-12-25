@@ -20,6 +20,7 @@ import (
 	"github.com/ghalitsar-coder/backend-ifter/internal/auth"
 	"github.com/ghalitsar-coder/backend-ifter/internal/config"
 	"github.com/ghalitsar-coder/backend-ifter/internal/discipline"
+	"github.com/ghalitsar-coder/backend-ifter/internal/dispensation"
 	"github.com/ghalitsar-coder/backend-ifter/internal/platform/metrics"
 	"github.com/ghalitsar-coder/backend-ifter/internal/qrattendance"
 	"github.com/ghalitsar-coder/backend-ifter/internal/recap"
@@ -191,6 +192,32 @@ func TestStudentAttendanceWriteRoutesRequireGuru(t *testing.T) {
 				if rec.Code != endpoint.status {
 					t.Errorf("%s %s = %d, want %d: %s", endpoint.method, endpoint.path, rec.Code, endpoint.status, rec.Body)
 				}
+			}
+		})
+	}
+}
+
+func TestLetterSubmissionRequiresGuru(t *testing.T) {
+	deps := testAuthDeps(t)
+	deps.Letters = dispensation.NewService(nil)
+	router := New(deps)
+
+	for _, tc := range []struct {
+		role string
+		want int
+	}{
+		{role: "guru", want: http.StatusUnprocessableEntity},
+		{role: "tu", want: http.StatusForbidden},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			token, err := deps.Tokens.(*auth.TokenService).Issue("1", []string{tc.role}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, jsonRequest(http.MethodPost, "/v1/letters", `{}`, "Bearer "+token))
+			if rec.Code != tc.want {
+				t.Fatalf("POST /v1/letters = %d, want %d: %s", rec.Code, tc.want, rec.Body)
 			}
 		})
 	}
@@ -625,7 +652,7 @@ func (routeDisciplineRepository) GetStudentSummary(_ context.Context, _ int64, s
 func (routeDisciplineRepository) ListSchoolStudents(context.Context, int64, *int64) ([]discipline.SchoolStudent, error) {
 	return []discipline.SchoolStudent{}, nil
 }
-func (routeDisciplineRepository) ListWatchlist(context.Context, int64, int64) ([]discipline.WatchlistStudent, error) {
+func (routeDisciplineRepository) ListWatchlist(context.Context, int64, int64, *int64) ([]discipline.WatchlistStudent, error) {
 	return []discipline.WatchlistStudent{}, nil
 }
 func (routeDisciplineRepository) UpdateFollowup(_ context.Context, schoolID, id int64, followup string) (discipline.StudentViolation, error) {
@@ -761,6 +788,9 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 			{http.MethodDelete, "/v1/discipline/summons/1", ""},
 		}
 		for _, ep := range endpoints {
+			if actor.name == "guru" && ep.method == http.MethodGet && ep.path == "/v1/discipline/watchlist" {
+				continue
+			}
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, jsonRequest(ep.method, ep.path, ep.body, "Bearer "+actor.token))
 			if rec.Code != http.StatusForbidden {
@@ -808,6 +838,12 @@ func TestDisciplineRoutesRequireKesiswaan(t *testing.T) {
 		if rec.Code != ep.want {
 			t.Errorf("kepala_sekolah %s %s = %d, want %d: %s", ep.method, ep.path, rec.Code, ep.want, rec.Body.String())
 		}
+	}
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, jsonRequest(http.MethodGet, "/v1/discipline/watchlist", "", "Bearer "+guruToken))
+	if rec.Code != http.StatusOK {
+		t.Errorf("guru GET /v1/discipline/watchlist = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 
 	allowed := []struct {

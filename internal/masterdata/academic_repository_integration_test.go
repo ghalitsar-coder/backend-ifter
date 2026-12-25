@@ -35,6 +35,9 @@ func seedAcademicSchool(t *testing.T, pool *pgxpool.Pool) int64 {
 	}
 	t.Cleanup(func() {
 		for _, query := range []string{
+			`DELETE FROM class_enrollments WHERE student_id IN (SELECT id FROM students WHERE school_id = $1)`,
+			`DELETE FROM class_enrollments WHERE class_id IN (SELECT c.id FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id WHERE ay.school_id = $1)`,
+			`DELETE FROM students WHERE school_id = $1`,
 			`DELETE FROM class_subjects WHERE class_id IN (SELECT c.id FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id WHERE ay.school_id = $1)`,
 			`DELETE FROM classes WHERE academic_year_id IN (SELECT id FROM academic_years WHERE school_id = $1)`,
 			`DELETE FROM academic_years WHERE school_id = $1`,
@@ -239,12 +242,20 @@ func TestPostgresAcademicMasterPersistsScopedSetup(t *testing.T) {
 			t.Fatalf("same teacher in two classes, import=%v: %v", importMode, err)
 		}
 	}
+	// Writing to a past period now requires it to be the active one; activate
+	// the earlier term so the earlier-period homeroom path stays reachable.
+	if _, err := svc.ActivateAcademicYear(ctx, first, term.ID); err != nil {
+		t.Fatalf("activate earlier period: %v", err)
+	}
 	previous, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: term.ID, NamaKelas: "12B", Tingkat: 12})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetHomeroom(ctx, first, previous.ID, winner, false); err != nil {
 		t.Fatalf("same teacher in another period: %v", err)
+	}
+	if _, err := svc.ActivateAcademicYear(ctx, first, term2.ID); err != nil {
+		t.Fatalf("restore active period: %v", err)
 	}
 	if _, err := svc.SetHomeroom(ctx, first, raceClass.ID, nil, false); err != nil {
 		t.Fatal(err)
@@ -288,5 +299,300 @@ func TestPostgresAcademicSchemaSupportsUpperGradesAndScopedSubjects(t *testing.T
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO subjects (school_id, kode, nama) VALUES ($1, 'ONBOARD-01', 'Subject A'), ($2, 'ONBOARD-01', 'Subject B')`, first, second); err != nil {
 		t.Errorf("two schools cannot reuse a subject code: %v", err)
+	}
+}
+
+func TestPostgresMasterClassUpdateAndDelete(t *testing.T) {
+	pool := openAcademicTestDatabase(t)
+	ctx := context.Background()
+	first := seedAcademicSchool(t, pool)
+	second := seedAcademicSchool(t, pool)
+	var yearID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO academic_years (school_id, nama, semester, tgl_mulai, tgl_selesai, is_active)
+		VALUES ($1, '2030/2031', 'ganjil', '2030-07-01', '2030-12-31', true) RETURNING id`, first).Scan(&yearID); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewAcademicService(NewAcademicRepository(pool))
+	class, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: yearID, NamaKelas: "9A", Tingkat: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := svc.UpdateClass(ctx, first, class.ID, ClassUpdateInput{NamaKelas: "9Z", Tingkat: 8})
+	if err != nil || updated.NamaKelas != "9Z" || updated.Tingkat != 8 {
+		t.Fatalf("update class = %+v, %v", updated, err)
+	}
+	if _, err := svc.UpdateClass(ctx, second, class.ID, ClassUpdateInput{NamaKelas: "9Z", Tingkat: 8}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-school class update error = %v, want not found", err)
+	}
+	if _, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: yearID, NamaKelas: "9Z", Tingkat: 9}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate class name error = %v, want conflict", err)
+	}
+
+	// A class with an active enrollment must not be deleted.
+	var studentID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO students (school_id, nama, jenis_kelamin) VALUES ($1, 'Kelas Terisi', 'L') RETURNING id`, first).Scan(&studentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO class_enrollments (class_id, student_id) VALUES ($1, $2)`, class.ID, studentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteClass(ctx, first, class.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("delete occupied class error = %v, want conflict", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE class_enrollments SET status = 'pindah' WHERE class_id = $1`, class.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteClass(ctx, second, class.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-school delete error = %v, want not found", err)
+	}
+	removed, err := svc.DeleteClass(ctx, first, class.ID)
+	if err != nil || removed.ID != class.ID {
+		t.Fatalf("delete class = %+v, %v", removed, err)
+	}
+	if _, err := svc.DeleteClass(ctx, first, class.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("repeat class delete error = %v, want not found", err)
+	}
+	var active bool
+	if err := pool.QueryRow(ctx, `SELECT is_active FROM classes WHERE id = $1`, class.ID).Scan(&active); err != nil || active {
+		t.Fatalf("class is_active after delete = %t, %v", active, err)
+	}
+}
+
+// Writes into a period that is not the active one must be rejected so past
+// terms stay an archive. Reads still return their rows.
+func TestPostgresInactiveAcademicYearIsReadOnly(t *testing.T) {
+	pool := openAcademicTestDatabase(t)
+	ctx := context.Background()
+	first := seedAcademicSchool(t, pool)
+	svc := NewAcademicService(NewAcademicRepository(pool))
+	active, err := svc.CreateAcademicYear(ctx, first, AcademicYearInput{
+		Nama: "2030/2031", Semester: "ganjil", TglMulai: "2030-07-01", TglSelesai: "2030-12-31",
+	})
+	if err != nil || !active.IsActive {
+		t.Fatalf("create active period: %+v, %v", active, err)
+	}
+	archived, err := svc.CreateAcademicYear(ctx, first, AcademicYearInput{
+		Nama: "2031/2032", Semester: "ganjil", TglMulai: "2031-07-01", TglSelesai: "2031-12-31",
+	})
+	if err != nil || archived.IsActive {
+		t.Fatalf("create archived period: %+v, %v", archived, err)
+	}
+	// A class row may exist in the archived period (e.g. created while it was
+	// active); insert it directly to model that legacy state.
+	var archivedClass int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO classes (academic_year_id, nama_kelas, tingkat) VALUES ($1, 'Lama', 12) RETURNING id`,
+		archived.ID).Scan(&archivedClass); err != nil {
+		t.Fatal(err)
+	}
+	subject, err := svc.CreateSubject(ctx, first, SubjectInput{Kode: "ARC-01", Nama: "Archived subject"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	teacher := seedAcademicTeacher(t, pool, first, "guru", true)
+	if _, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: active.ID, NamaKelas: "12A", Tingkat: 12}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: archived.ID, NamaKelas: "Baru", Tingkat: 12}); !errors.Is(err, ErrInvalidRelation) {
+		t.Fatalf("create class in archived period error = %v, want invalid relation", err)
+	}
+	if _, err := svc.UpdateClass(ctx, first, archivedClass, ClassUpdateInput{NamaKelas: "Ubah", Tingkat: 11}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("update class in archived period error = %v, want not found", err)
+	}
+	if _, err := svc.SetHomeroom(ctx, first, archivedClass, &teacher, false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("set homeroom in archived period error = %v, want not found", err)
+	}
+	if _, err := svc.AssignSubject(ctx, first, archivedClass, subject.ID, teacher, false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("assign subject in archived period error = %v, want not found", err)
+	}
+	if _, err := svc.CreateHoliday(ctx, first, HolidayInput{
+		AcademicYearID: archived.ID, Tanggal: "2031-08-01", Keterangan: "Libur", Jenis: "sekolah",
+	}); !errors.Is(err, ErrInvalidRelation) {
+		t.Fatalf("create holiday in archived period error = %v, want invalid relation", err)
+	}
+	if _, err := NewPeopleService(NewPeoplePostgresRepository(pool)).CreateStudent(ctx, first, StudentInput{
+		NIS: "ARC1", Nama: "Siswa Arsip", JenisKelamin: "L", ClassID: archivedClass, TglMasuk: "2031-08-01",
+	}); !errors.Is(err, ErrInvalidRelation) {
+		t.Fatalf("enroll student in archived period error = %v, want invalid relation", err)
+	}
+	// The archived class remains visible to reads.
+	overview, err := svc.Overview(ctx, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	for _, item := range overview.Classes {
+		if item.ID == archivedClass {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("archived class %d missing from overview", archivedClass)
+	}
+	// Activating the period makes the same writes succeed again.
+	if _, err := svc.ActivateAcademicYear(ctx, first, archived.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: archived.ID, NamaKelas: "Baru", Tingkat: 12}); err != nil {
+		t.Fatalf("create class after activating period: %v", err)
+	}
+}
+
+// The academic-year, subject, holiday and school edit paths complete the CRUD
+// cycle for the master-data catalog. Each write is guarded so the catalog
+// keeps its invariants (unique terms, active period, locked recap months).
+func TestPostgresMasterCatalogCrud(t *testing.T) {
+	pool := openAcademicTestDatabase(t)
+	ctx := context.Background()
+	first := seedAcademicSchool(t, pool)
+	second := seedAcademicSchool(t, pool)
+	svc := NewAcademicService(NewAcademicRepository(pool))
+
+	active, err := svc.CreateAcademicYear(ctx, first, AcademicYearInput{
+		Nama: "2030/2031", Semester: "ganjil", TglMulai: "2030-07-01", TglSelesai: "2030-12-31",
+	})
+	if err != nil || !active.IsActive {
+		t.Fatalf("create active period: %+v, %v", active, err)
+	}
+	archived, err := svc.CreateAcademicYear(ctx, first, AcademicYearInput{
+		Nama: "2031/2032", Semester: "ganjil", TglMulai: "2031-07-01", TglSelesai: "2031-12-31",
+	})
+	if err != nil || archived.IsActive {
+		t.Fatalf("create archived period: %+v, %v", archived, err)
+	}
+	if _, err := svc.UpdateAcademicYear(ctx, first, archived.ID, AcademicYearInput{
+		Nama: "2030/2031", Semester: "ganjil", TglMulai: "2030-07-01", TglSelesai: "2030-12-31",
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("overlapping period update error = %v, want conflict", err)
+	}
+	updated, err := svc.UpdateAcademicYear(ctx, first, archived.ID, AcademicYearInput{
+		Nama: "2031/2032", Semester: "genap", TglMulai: "2031-07-01", TglSelesai: "2031-12-31",
+	})
+	if err != nil || updated.Semester != "genap" {
+		t.Fatalf("update archived period = %+v, %v", updated, err)
+	}
+	if _, err := svc.DeleteAcademicYear(ctx, first, active.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("delete active period error = %v, want conflict", err)
+	}
+	if _, err := svc.UpdateAcademicYear(ctx, second, archived.ID, AcademicYearInput{
+		Nama: "2031/2032", Semester: "ganjil", TglMulai: "2031-07-01", TglSelesai: "2031-12-31",
+	}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("cross-school period update error = %v, want conflict", err)
+	}
+	if _, err := svc.DeleteAcademicYear(ctx, second, archived.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-school period delete error = %v, want not found", err)
+	}
+	class, err := svc.CreateClass(ctx, first, ClassInput{AcademicYearID: active.ID, NamaKelas: "12A", Tingkat: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A period that still owns classes cannot be removed.
+	if _, err := svc.UpdateAcademicYear(ctx, first, archived.ID, AcademicYearInput{
+		Nama: "2031/2032", Semester: "ganjil", TglMulai: "2031-07-01", TglSelesai: "2031-12-31",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var archivedClass int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO classes (academic_year_id, nama_kelas, tingkat) VALUES ($1, 'Lama', 12) RETURNING id`,
+		archived.ID).Scan(&archivedClass); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeleteAcademicYear(ctx, first, archived.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("delete period with classes error = %v, want conflict", err)
+	}
+
+	subject, err := svc.CreateSubject(ctx, first, SubjectInput{Kode: "MTK", Nama: "Matematika"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpdateSubject(ctx, second, subject.ID, SubjectUpdateInput{
+		Kode: "MTK", Nama: "Matematika", IsActive: false,
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-school subject update error = %v, want not found", err)
+	}
+	toggled, err := svc.UpdateSubject(ctx, first, subject.ID, SubjectUpdateInput{
+		Kode: "MTK", Nama: "Matematika Lanjut", IsActive: false,
+	})
+	if err != nil || toggled.Nama != "Matematika Lanjut" {
+		t.Fatalf("update subject = %+v, %v", toggled, err)
+	}
+	var stored bool
+	if err := pool.QueryRow(ctx, `SELECT is_active FROM subjects WHERE id = $1`, subject.ID).Scan(&stored); err != nil || stored {
+		t.Fatalf("subject is_active after update = %t, %v", stored, err)
+	}
+
+	teacher := seedAcademicTeacher(t, pool, first, "guru", true)
+	_, err = svc.AssignSubject(ctx, first, class.ID, subject.ID, teacher, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UnassignSubject(ctx, second, class.ID, subject.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-school unassign error = %v, want not found", err)
+	}
+	if err := svc.UnassignSubject(ctx, first, class.ID, subject.ID); err != nil {
+		t.Fatalf("unassign error = %v", err)
+	}
+	if err := svc.UnassignSubject(ctx, first, class.ID, subject.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("repeat unassign error = %v, want not found", err)
+	}
+	// Attendance sessions that reference the assignment block its removal.
+	if _, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, teacher, false); err != nil {
+		t.Fatal(err)
+	}
+	again, err := svc.AssignSubject(ctx, first, class.ID, subject.ID, teacher, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessionID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO attendance_sessions (class_id, class_subject_id, recorded_by, tanggal) VALUES ($1, $2, $3, '2030-08-01') RETURNING id`,
+		class.ID, again.ID, teacher).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM attendance_sessions WHERE id = $1`, sessionID); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := svc.UnassignSubject(ctx, first, class.ID, subject.ID); !errors.Is(err, ErrConflict) {
+		t.Fatalf("unassign with attendance error = %v, want conflict", err)
+	}
+
+	holiday, err := svc.CreateHoliday(ctx, first, HolidayInput{
+		AcademicYearID: active.ID, Tanggal: "2030-08-17", Keterangan: "Kemerdekaan", Jenis: "nasional",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := svc.UpdateHoliday(ctx, first, holiday.ID, HolidayInput{
+		AcademicYearID: active.ID, Tanggal: "2030-08-18", Keterangan: "Kemerdekaan H+1", Jenis: "sekolah",
+	})
+	if err != nil || changed.Tanggal != "2030-08-18" {
+		t.Fatalf("update holiday = %+v, %v", changed, err)
+	}
+	if _, err := svc.UpdateHoliday(ctx, second, holiday.ID, HolidayInput{
+		AcademicYearID: active.ID, Tanggal: "2030-08-18", Keterangan: "Kemerdekaan", Jenis: "nasional",
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-school holiday update error = %v, want not found", err)
+	}
+
+	school, err := svc.UpdateSchool(ctx, first, SchoolUpdateInput{
+		Nama: "Sekolah Fixture Baru", Jenjang: "SMA", TimeZone: "Asia/Makassar",
+	})
+	if err != nil || school.Nama != "Sekolah Fixture Baru" || school.TimeZone != "Asia/Makassar" {
+		t.Fatalf("update school = %+v, %v", school, err)
+	}
+	if _, err := svc.UpdateSchool(ctx, first, SchoolUpdateInput{
+		Nama: "Sekolah Fixture Baru", Jenjang: "SMA", TimeZone: "Local",
+	}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("invalid time zone error = %v, want invalid input", err)
+	}
+	deleted, err := svc.DeleteHoliday(ctx, first, holiday.ID)
+	if err != nil || deleted.ID != holiday.ID {
+		t.Fatalf("delete holiday = %+v, %v", deleted, err)
+	}
+	if _, err := svc.DeleteHoliday(ctx, first, holiday.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("repeat holiday delete error = %v, want not found", err)
 	}
 }

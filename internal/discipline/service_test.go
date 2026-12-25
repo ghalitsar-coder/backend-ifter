@@ -25,6 +25,7 @@ type fakeDisciplineRepo struct {
 	createInspectionFn     func(ctx context.Context, schoolID, inspectorID int64, in CreateInspectionInput, tanggal time.Time, defaultPoints map[int64]int32) (DisciplineInspection, error)
 	listInspectionsFn      func(ctx context.Context, schoolID int64, filter ListInspectionsFilter) ([]DisciplineInspection, error)
 	listClassStudentsFn    func(ctx context.Context, schoolID, classID int64) ([]ClassStudent, error)
+	listWatchlistFn        func(ctx context.Context, schoolID, minPoints int64, teacherUserID *int64) ([]WatchlistStudent, error)
 }
 
 func (f *fakeDisciplineRepo) StaffIDByUserID(ctx context.Context, userID int64) (int64, error) {
@@ -129,7 +130,10 @@ func (f *fakeDisciplineRepo) ListSchoolStudents(context.Context, int64, *int64) 
 	return []SchoolStudent{}, nil
 }
 
-func (f *fakeDisciplineRepo) ListWatchlist(context.Context, int64, int64) ([]WatchlistStudent, error) {
+func (f *fakeDisciplineRepo) ListWatchlist(ctx context.Context, schoolID, minPoints int64, teacherUserID *int64) ([]WatchlistStudent, error) {
+	if f.listWatchlistFn != nil {
+		return f.listWatchlistFn(ctx, schoolID, minPoints, teacherUserID)
+	}
 	return []WatchlistStudent{}, nil
 }
 
@@ -196,6 +200,43 @@ func (f *fakeDisciplineRepo) UpdateParentSummonsStatus(_ context.Context, school
 
 func (f *fakeDisciplineRepo) DeleteParentSummons(context.Context, int64, int64) error {
 	return nil
+}
+
+func TestListWatchlist_ScopesGuruToHomeroom(t *testing.T) {
+	var gotTeacher *int64
+	svc := NewService(&fakeDisciplineRepo{
+		listWatchlistFn: func(_ context.Context, schoolID, minPoints int64, teacherUserID *int64) ([]WatchlistStudent, error) {
+			gotTeacher = teacherUserID
+			if schoolID != 7 || minPoints != 1 {
+				t.Fatalf("ListWatchlist() args = %d, %d; want school 7, minPoints 1", schoolID, minPoints)
+			}
+			return []WatchlistStudent{}, nil
+		},
+	})
+
+	if _, err := svc.ListWatchlist(context.Background(), Actor{UserID: 42, SchoolID: 7, Roles: []string{"guru"}}, 1); err != nil {
+		t.Fatalf("guru ListWatchlist() error = %v", err)
+	}
+	if gotTeacher == nil || *gotTeacher != 42 {
+		t.Fatalf("guru ListWatchlist() teacherUserID = %v; want 42", gotTeacher)
+	}
+	if _, err := svc.ListWatchlist(context.Background(), Actor{UserID: 9, SchoolID: 7, Roles: []string{"kesiswaan"}}, 1); err != nil {
+		t.Fatalf("kesiswaan ListWatchlist() error = %v", err)
+	}
+	if gotTeacher != nil {
+		t.Fatalf("kesiswaan ListWatchlist() teacherUserID = %v; want nil", gotTeacher)
+	}
+	if _, err := svc.ListWatchlist(context.Background(), Actor{UserID: 10, SchoolID: 7, Roles: []string{"kepala_sekolah"}}, 1); err != nil {
+		t.Fatalf("kepala_sekolah ListWatchlist() error = %v", err)
+	}
+	if gotTeacher != nil {
+		t.Fatalf("kepala_sekolah ListWatchlist() teacherUserID = %v; want nil", gotTeacher)
+	}
+	for _, role := range []string{"admin", "tu"} {
+		if _, err := svc.ListWatchlist(context.Background(), Actor{UserID: 1, SchoolID: 7, Roles: []string{role}}, 1); !errors.Is(err, ErrForbidden) {
+			t.Errorf("role %q ListWatchlist() error = %v; want ErrForbidden", role, err)
+		}
+	}
 }
 
 func TestListViolationTypes_RequiresSchool(t *testing.T) {

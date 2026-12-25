@@ -302,7 +302,7 @@ after the comparison and exits with a failure status on a restore or data mismat
 
 | Dashboard | Role | Operation |
 | --- | --- | --- |
-| Surat izin dan sakit siswa | Assigned homeroom teacher | Upload the parent's PDF, JPG, or PNG (up to 512 KiB) for a student in the teacher's active homeroom. The letter immediately appears as approved for the covered dates. |
+| Surat izin dan sakit siswa | Assigned homeroom teacher | Upload the parent's PDF, JPG, or PNG (up to 2 MiB) for a student in the teacher's active homeroom. The letter immediately appears as approved for the covered dates. |
 | Pending letters from the former TU workflow | Assigned homeroom teacher | Review the existing attachment and approve or reject it. Rejection requires a reason. |
 | Status Staf Manual | TU | Record a daily staff attendance status for an unlocked month. |
 | Riwayat Presensi Saya | Guru | Read the signed-in teacher's staff attendance by month. |

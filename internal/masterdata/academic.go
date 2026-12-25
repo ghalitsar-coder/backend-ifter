@@ -77,6 +77,11 @@ type ClassInput struct {
 	Tingkat        int16  `json:"tingkat"`
 }
 
+type ClassUpdateInput struct {
+	NamaKelas string `json:"nama_kelas"`
+	Tingkat   int16  `json:"tingkat"`
+}
+
 type SubjectInput struct {
 	Kode string `json:"kode"`
 	Nama string `json:"nama"`
@@ -86,11 +91,6 @@ type SubjectUpdateInput struct {
 	Kode     string `json:"kode"`
 	Nama     string `json:"nama"`
 	IsActive bool   `json:"is_active"`
-}
-
-type ClassUpdateInput struct {
-	NamaKelas string `json:"nama_kelas"`
-	Tingkat   int16  `json:"tingkat"`
 }
 
 type SchoolUpdateInput struct {

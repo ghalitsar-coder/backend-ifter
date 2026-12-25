@@ -49,6 +49,27 @@ func (q *Queries) ClearStaffAccessRoles(ctx context.Context, userID int64) error
 	return err
 }
 
+const closeSchoolMasterStudentActiveEnrollment = `-- name: CloseSchoolMasterStudentActiveEnrollment :execrows
+UPDATE class_enrollments e
+SET status = 'keluar'
+FROM students st
+WHERE e.student_id = st.id AND e.status = 'aktif'
+  AND st.id = $1 AND st.school_id = $2
+`
+
+type CloseSchoolMasterStudentActiveEnrollmentParams struct {
+	StudentID int64  `json:"student_id"`
+	SchoolID  *int64 `json:"school_id"`
+}
+
+func (q *Queries) CloseSchoolMasterStudentActiveEnrollment(ctx context.Context, arg CloseSchoolMasterStudentActiveEnrollmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeSchoolMasterStudentActiveEnrollment, arg.StudentID, arg.SchoolID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const closeSchoolMasterStudentEnrollment = `-- name: CloseSchoolMasterStudentEnrollment :execrows
 UPDATE class_enrollments e
 SET status = 'pindah'
@@ -394,7 +415,7 @@ FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 WHERE c.id = $1
   AND ay.school_id = $2
-  AND NOT ay.is_demo AND c.is_active
+  AND NOT ay.is_demo AND ay.is_active AND c.is_active
   AND $3::date BETWEEN ay.tgl_mulai AND ay.tgl_selesai
 FOR NO KEY UPDATE OF c FOR SHARE OF ay
 `

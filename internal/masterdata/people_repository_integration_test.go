@@ -113,6 +113,46 @@ func TestPostgresPeopleTransactions(t *testing.T) {
 		}
 	})
 
+	t.Run("updates a student identity and deactivates without hard delete", func(t *testing.T) {
+		input := StudentInput{
+			NIS: "U" + fmt.Sprint(suffix), Nama: "Budi Uji", JenisKelamin: "L",
+			ClassID: classes[0], TglMasuk: "2026-07-01",
+		}
+		created, err := service.CreateStudent(ctx, first, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		phone := "0812" + fmt.Sprint(suffix)
+		updated, err := service.UpdateStudent(ctx, first, created.ID, StudentUpdateInput{
+			NIS: "U" + fmt.Sprint(suffix), Nama: "Budi Diperbarui", JenisKelamin: "L", NoHPOrtu: &phone,
+		})
+		if err != nil || updated.Nama != "Budi Diperbarui" || updated.NoHPOrtu == nil || *updated.NoHPOrtu != phone {
+			t.Fatalf("update student = %+v, %v", updated, err)
+		}
+		if _, err := service.UpdateStudent(ctx, second, created.ID, StudentUpdateInput{
+			NIS: "U" + fmt.Sprint(suffix), Nama: "Foreign", JenisKelamin: "L",
+		}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("cross-school update error = %v, want not found", err)
+		}
+		stopped, err := service.DeactivateStudent(ctx, first, created.ID)
+		if err != nil || stopped.IsActive {
+			t.Fatalf("deactivate student = %+v, %v", stopped, err)
+		}
+		if _, err := service.DeactivateStudent(ctx, first, created.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("repeat deactivate error = %v, want not found", err)
+		}
+		var status string
+		if err := pool.QueryRow(ctx, `SELECT status FROM class_enrollments WHERE student_id=$1`, created.ID).
+			Scan(&status); err != nil || status != "keluar" {
+			t.Fatalf("closed enrollment status = %q, %v", status, err)
+		}
+		var stillThere bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM students WHERE id=$1)`, created.ID).
+			Scan(&stillThere); err != nil || !stillThere {
+			t.Fatalf("deactivated student was hard deleted: %t, %v", stillThere, err)
+		}
+	})
+
 	t.Run("provisions a staff account and rolls back unavailable roles", func(t *testing.T) {
 		username := fmt.Sprintf("people-%d", suffix)
 		const password = "integration-only-password"
@@ -213,6 +253,29 @@ func TestPostgresPeopleTransactions(t *testing.T) {
 		}
 		if roles, err := authRepo.FindSessionRoles(ctx, account.ID, first, changed.AuthVersion, sessionID); err != nil || len(roles) != 0 {
 			t.Fatalf("old session after deactivation: %v %v", roles, err)
+		}
+	})
+
+	t.Run("updates a staff profile and keeps identifiers scoped", func(t *testing.T) {
+		username := fmt.Sprintf("people-profile-%d", suffix)
+		created, err := service.CreateStaff(ctx, first, StaffInput{
+			Username: username, Password: "integration-only-password", Nama: "Guru Profil", Roles: []string{"guru"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nip := fmt.Sprint(suffix)
+		updated, err := service.UpdateStaffProfile(ctx, first, created.ID, StaffProfileInput{
+			Nama: "Guru Profil Baru", NIP: &nip,
+		})
+		if err != nil || updated.Nama != "Guru Profil Baru" || updated.NIP == nil || *updated.NIP != nip {
+			t.Fatalf("update staff profile = %+v, %v", updated, err)
+		}
+		if _, err := service.UpdateStaffProfile(ctx, second, created.ID, StaffProfileInput{Nama: "Foreign"}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("cross-school staff update error = %v, want not found", err)
+		}
+		if _, err := service.UpdateStaffProfile(ctx, first, created.ID, StaffProfileInput{Nama: "Dup", NIP: &nip}); err != nil {
+			t.Fatalf("replaying own nip = %v", err)
 		}
 	})
 }

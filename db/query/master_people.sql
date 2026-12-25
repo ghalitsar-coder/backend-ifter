@@ -26,7 +26,7 @@ FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 WHERE c.id = sqlc.arg(class_id)
   AND ay.school_id = sqlc.arg(school_id)
-  AND NOT ay.is_demo AND c.is_active
+  AND NOT ay.is_demo AND ay.is_active AND c.is_active
   AND sqlc.arg(tgl_masuk)::date BETWEEN ay.tgl_mulai AND ay.tgl_selesai
 FOR NO KEY UPDATE OF c FOR SHARE OF ay;
 
@@ -34,6 +34,13 @@ FOR NO KEY UPDATE OF c FOR SHARE OF ay;
 INSERT INTO students (school_id, nis, nisn, nama, jenis_kelamin, no_hp_ortu)
 VALUES (sqlc.arg(school_id), sqlc.arg(nis), sqlc.narg(nisn), sqlc.arg(nama), sqlc.arg(jenis_kelamin), sqlc.narg(no_hp_ortu))
 RETURNING id;
+
+-- name: CloseSchoolMasterStudentActiveEnrollment :execrows
+UPDATE class_enrollments e
+SET status = 'keluar'
+FROM students st
+WHERE e.student_id = st.id AND e.status = 'aktif'
+  AND st.id = sqlc.arg(student_id) AND st.school_id = sqlc.arg(school_id);
 
 -- name: GetSchoolMasterStudentEnrollment :one
 SELECT e.id, e.class_id, e.tgl_masuk

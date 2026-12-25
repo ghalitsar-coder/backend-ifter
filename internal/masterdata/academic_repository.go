@@ -74,6 +74,44 @@ func (r *AcademicRepository) CreateClass(ctx context.Context, schoolID int64, in
 	})
 }
 
+func (r *AcademicRepository) UpdateClass(ctx context.Context, schoolID, classID int64, in ClassUpdateInput) (Class, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Class, error) {
+		row, err := q.UpdateMasterClass(ctx, db.UpdateMasterClassParams{
+			ID: classID, SchoolID: schoolID, NamaKelas: in.NamaKelas, Tingkat: in.Tingkat,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Class{}, ErrNotFound
+		}
+		return mapClass(row), err
+	})
+}
+
+// DeleteClass deactivates a class once it is empty and untouched by attendance or discipline
+// records. Hard-deleting is impossible: most relations reference classes with ON DELETE RESTRICT.
+func (r *AcademicRepository) DeleteClass(ctx context.Context, schoolID, classID int64) (Class, error) {
+	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Class, error) {
+		occupied, err := q.MasterClassHasActiveStudents(ctx, classID)
+		if err != nil {
+			return Class{}, err
+		}
+		if occupied {
+			return Class{}, ErrConflict
+		}
+		activity, err := q.MasterClassHasActivity(ctx, classID)
+		if err != nil {
+			return Class{}, err
+		}
+		if activity {
+			return Class{}, ErrConflict
+		}
+		row, err := q.DeactivateMasterClass(ctx, db.DeactivateMasterClassParams{ID: classID, SchoolID: schoolID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Class{}, ErrNotFound
+		}
+		return mapClass(row), err
+	})
+}
+
 func (r *AcademicRepository) SetHomeroom(ctx context.Context, schoolID, classID int64, staffID *int64, onlyIfEmpty bool) (Class, error) {
 	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Class, error) {
 		current, err := q.MasterClassByID(ctx, db.MasterClassByIDParams{ID: classID, SchoolID: schoolID})
@@ -139,6 +177,10 @@ func (r *AcademicRepository) CreateHoliday(ctx context.Context, schoolID int64, 
 		if err != nil {
 			return Holiday{}, err
 		}
+		if !year.IsActive {
+			// Only the active period is writable; past terms stay an archive.
+			return Holiday{}, ErrInvalidRelation
+		}
 		if date.Before(year.TglMulai) || date.After(year.TglSelesai) {
 			return Holiday{}, ErrInvalidRelation
 		}
@@ -197,28 +239,6 @@ func (r *AcademicRepository) DeleteAcademicYear(ctx context.Context, schoolID, i
 			return AcademicYear{}, fmt.Errorf("%w: term still has classes", ErrConflict)
 		}
 		return mapAcademicYear(row), err
-	})
-}
-
-func (r *AcademicRepository) UpdateClass(ctx context.Context, schoolID, id int64, in ClassUpdateInput) (Class, error) {
-	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Class, error) {
-		row, err := q.UpdateMasterClass(ctx, db.UpdateMasterClassParams{
-			ID: id, SchoolID: schoolID, NamaKelas: in.NamaKelas, Tingkat: in.Tingkat,
-		})
-		return mapClass(row), err
-	})
-}
-
-func (r *AcademicRepository) DeleteClass(ctx context.Context, schoolID, id int64) (Class, error) {
-	return writeAcademic(ctx, r, schoolID, func(q *db.Queries) (Class, error) {
-		if _, err := q.MasterClassByID(ctx, db.MasterClassByIDParams{ID: id, SchoolID: schoolID}); err != nil {
-			return Class{}, err
-		}
-		row, err := q.DeactivateMasterClass(ctx, db.DeactivateMasterClassParams{ID: id, SchoolID: schoolID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Class{}, fmt.Errorf("%w: class still has active students", ErrConflict)
-		}
-		return mapClass(row), err
 	})
 }
 
@@ -300,7 +320,6 @@ func (r *AcademicRepository) DeleteHoliday(ctx context.Context, schoolID, id int
 		return mapHoliday(row), err
 	})
 }
-
 func requireAcademicTeacher(ctx context.Context, q *db.Queries, schoolID, staffID int64) error {
 	eligible, err := q.MasterEligibleTeacher(ctx, db.MasterEligibleTeacherParams{SchoolID: schoolID, StaffID: staffID})
 	if err != nil {

@@ -252,13 +252,16 @@ func (s *Service) ListSchoolStudents(ctx context.Context, actor Actor, classID *
 }
 
 func (s *Service) ListWatchlist(ctx context.Context, actor Actor, minPoints int64) ([]WatchlistStudent, error) {
-	if err := s.authorizeRead(actor); err != nil {
-		return nil, err
+	if actor.SchoolID <= 0 || (!actor.CanReadDiscipline() && !actor.IsGuru()) {
+		return nil, ErrForbidden
 	}
 	if minPoints < 0 {
 		minPoints = 0
 	}
-	return s.repo.ListWatchlist(ctx, actor.SchoolID, minPoints)
+	if actor.CanReadDiscipline() {
+		return s.repo.ListWatchlist(ctx, actor.SchoolID, minPoints, nil)
+	}
+	return s.repo.ListWatchlist(ctx, actor.SchoolID, minPoints, &actor.UserID)
 }
 
 func (s *Service) CreateInspection(ctx context.Context, actor Actor, in CreateInspectionInput) (DisciplineInspection, error) {
