@@ -1151,14 +1151,27 @@ LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
                 WHERE ec.id = ce.class_id AND ay.school_id = sv.school_id)
 LEFT JOIN classes c ON c.id = ce.class_id
 WHERE sv.school_id = $1
+  AND ($2::bigint IS NULL OR EXISTS (
+      SELECT 1
+      FROM class_enrollments tce
+      JOIN classes tc ON tc.id = tce.class_id
+      JOIN academic_years tay ON tay.id = tc.academic_year_id
+      JOIN staff tw ON tw.id = tc.wali_kelas_id
+      JOIN users tu ON tu.id = tw.user_id AND tu.school_id = sv.school_id
+      WHERE tce.student_id = s.id AND tce.status = 'aktif'
+        AND tay.school_id = sv.school_id AND tay.is_active AND NOT tay.is_demo
+        AND tc.is_active AND tw.is_active AND tu.is_active
+        AND tu.id = $2
+  ))
 GROUP BY s.id, s.nis, s.nama, s.no_hp_ortu, c.id, c.nama_kelas
-HAVING COALESCE(SUM(sv.poin), 0) >= $2::bigint
+HAVING COALESCE(SUM(sv.poin), 0) >= $3::bigint
 ORDER BY total_points DESC, total_incidents DESC, s.nama
 `
 
 type ListStudentsWatchlistParams struct {
-	SchoolID  int64 `json:"school_id"`
-	MinPoints int64 `json:"min_points"`
+	SchoolID      int64  `json:"school_id"`
+	TeacherUserID *int64 `json:"teacher_user_id"`
+	MinPoints     int64  `json:"min_points"`
 }
 
 type ListStudentsWatchlistRow struct {
@@ -1174,7 +1187,7 @@ type ListStudentsWatchlistRow struct {
 }
 
 func (q *Queries) ListStudentsWatchlist(ctx context.Context, arg ListStudentsWatchlistParams) ([]ListStudentsWatchlistRow, error) {
-	rows, err := q.db.Query(ctx, listStudentsWatchlist, arg.SchoolID, arg.MinPoints)
+	rows, err := q.db.Query(ctx, listStudentsWatchlist, arg.SchoolID, arg.TeacherUserID, arg.MinPoints)
 	if err != nil {
 		return nil, err
 	}

@@ -170,7 +170,7 @@ func New(d Deps) *gin.Engine {
 
 			secured.GET("/discipline/students", kesiswaanOnly, disciplineHandler.ListSchoolStudents)
 			secured.GET("/discipline/students/:id/summary", kesiswaanOnly, disciplineHandler.GetStudentSummary)
-			secured.GET("/discipline/watchlist", kesiswaanOnly, disciplineHandler.ListWatchlist)
+			secured.GET("/discipline/watchlist", middleware.RequireRoles("guru", "kesiswaan"), disciplineHandler.ListWatchlist)
 			secured.GET("/discipline/classes/:id/students", kesiswaanOnly, disciplineHandler.ListClassStudents)
 
 			secured.GET("/discipline/counseling", kesiswaanOnly, disciplineHandler.ListCounselingRecords)

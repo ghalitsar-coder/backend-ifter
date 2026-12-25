@@ -20,16 +20,28 @@ func TestMasterDataRequiresAdminAcrossAllRoutes(t *testing.T) {
 	}{
 		{http.MethodGet, ""},
 		{http.MethodPost, "/academic-years"},
+		{http.MethodPut, "/academic-years/1"},
+		{http.MethodDelete, "/academic-years/1"},
 		{http.MethodPut, "/academic-years/1/active"},
 		{http.MethodPost, "/classes"},
+		{http.MethodPut, "/classes/1"},
+		{http.MethodDelete, "/classes/1"},
 		{http.MethodPut, "/classes/1/homeroom"},
 		{http.MethodPost, "/students"},
+		{http.MethodPut, "/students/1"},
+		{http.MethodDelete, "/students/1"},
 		{http.MethodPut, "/students/1/enrollment"},
 		{http.MethodPost, "/staff"},
+		{http.MethodPut, "/staff/1"},
 		{http.MethodPost, "/staff/1/password-reset"},
 		{http.MethodPost, "/subjects"},
+		{http.MethodPut, "/subjects/1"},
 		{http.MethodPut, "/classes/1/subjects/1"},
+		{http.MethodDelete, "/classes/1/subjects/1"},
 		{http.MethodPost, "/holidays"},
+		{http.MethodPut, "/holidays/1"},
+		{http.MethodDelete, "/holidays/1"},
+		{http.MethodPut, "/school"},
 	}
 	tokens := deps.Tokens.(*auth.TokenService)
 	for _, role := range []string{"guru", "tu", "kesiswaan", "kepala_sekolah"} {

@@ -36,7 +36,7 @@ type Repository interface {
 
 	GetStudentSummary(ctx context.Context, schoolID, studentID int64) (StudentSummary, error)
 	ListSchoolStudents(ctx context.Context, schoolID int64, classID *int64) ([]SchoolStudent, error)
-	ListWatchlist(ctx context.Context, schoolID, minPoints int64) ([]WatchlistStudent, error)
+	ListWatchlist(ctx context.Context, schoolID, minPoints int64, teacherUserID *int64) ([]WatchlistStudent, error)
 
 	CreateInspectionWithViolations(ctx context.Context, schoolID, inspectorID int64, in CreateInspectionInput, tanggal time.Time, defaultPoints map[int64]int32) (DisciplineInspection, error)
 	ListInspections(ctx context.Context, schoolID int64, filter ListInspectionsFilter) ([]DisciplineInspection, error)
@@ -415,10 +415,11 @@ func (r *PostgresRepository) ListSchoolStudents(ctx context.Context, schoolID in
 	return res, nil
 }
 
-func (r *PostgresRepository) ListWatchlist(ctx context.Context, schoolID, minPoints int64) ([]WatchlistStudent, error) {
+func (r *PostgresRepository) ListWatchlist(ctx context.Context, schoolID, minPoints int64, teacherUserID *int64) ([]WatchlistStudent, error) {
 	rows, err := r.queries.ListStudentsWatchlist(ctx, db.ListStudentsWatchlistParams{
-		SchoolID:  schoolID,
-		MinPoints: minPoints,
+		SchoolID:      schoolID,
+		MinPoints:     minPoints,
+		TeacherUserID: teacherUserID,
 	})
 	if err != nil {
 		return nil, err

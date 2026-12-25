@@ -164,6 +164,56 @@ func (r *PeoplePostgresRepository) CreateStudent(ctx context.Context, schoolID i
 	return created, nil
 }
 
+func (r *PeoplePostgresRepository) UpdateStudent(ctx context.Context, schoolID, studentID int64, in StudentUpdateInput) (Student, error) {
+	var updated Student
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		id, err := q.UpdateSchoolMasterStudent(ctx, db.UpdateSchoolMasterStudentParams{
+			SchoolID: &schoolID, StudentID: studentID, Nis: &in.NIS, Nisn: in.NISN,
+			Nama: in.Nama, JenisKelamin: in.JenisKelamin, NoHpOrtu: in.NoHPOrtu,
+		})
+		if database.IsNotFound(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		updated, err = readMasterStudent(ctx, q, schoolID, id)
+		return err
+	})
+	if err != nil {
+		return Student{}, fmt.Errorf("update school student: %w", mapPeopleWriteError(err))
+	}
+	return updated, nil
+}
+
+func (r *PeoplePostgresRepository) DeactivateStudent(ctx context.Context, schoolID, studentID int64) (Student, error) {
+	var result Student
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		id, err := q.DeactivateSchoolMasterStudent(ctx, db.DeactivateSchoolMasterStudentParams{
+			StudentID: studentID, SchoolID: &schoolID,
+		})
+		if database.IsNotFound(err) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := q.CloseSchoolMasterStudentActiveEnrollment(ctx, db.CloseSchoolMasterStudentActiveEnrollmentParams{
+			StudentID: studentID, SchoolID: &schoolID,
+		}); err != nil {
+			return err
+		}
+		result, err = readMasterStudent(ctx, q, schoolID, id)
+		return err
+	})
+	if err != nil {
+		return Student{}, fmt.Errorf("deactivate school student: %w", mapPeopleWriteError(err))
+	}
+	return result, nil
+}
+
 func (r *PeoplePostgresRepository) ChangeEnrollment(ctx context.Context, schoolID, studentID int64, in EnrollmentInput, date time.Time) (Student, error) {
 	var result Student
 	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
@@ -269,6 +319,35 @@ func (r *PeoplePostgresRepository) CreateStaff(ctx context.Context, schoolID int
 		return Staff{}, fmt.Errorf("provision school staff: %w", mapPeopleWriteError(err))
 	}
 	return created, nil
+}
+
+func (r *PeoplePostgresRepository) UpdateStaffProfile(ctx context.Context, schoolID, staffID int64, in StaffProfileInput) (Staff, error) {
+	var result Staff
+	err := database.WithTx(ctx, r.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		if _, err := q.UpdateSchoolMasterStaffProfile(ctx, db.UpdateSchoolMasterStaffProfileParams{
+			SchoolID: schoolID, StaffID: staffID, Nama: in.Nama, Nip: in.NIP,
+			Jabatan: in.Jabatan, NoHp: in.NoHP,
+		}); err != nil {
+			if database.IsNotFound(err) {
+				return ErrNotFound
+			}
+			return err
+		}
+		rows, err := q.ListSchoolMasterStaff(ctx, db.ListSchoolMasterStaffParams{SchoolID: schoolID, StaffID: &staffID})
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return ErrNotFound
+		}
+		result = masterStaff(rows[0])
+		return nil
+	})
+	if err != nil {
+		return Staff{}, fmt.Errorf("update staff profile: %w", mapPeopleWriteError(err))
+	}
+	return result, nil
 }
 
 func lockMasterEnrollmentClass(ctx context.Context, q *db.Queries, schoolID, classID int64, date time.Time) error {

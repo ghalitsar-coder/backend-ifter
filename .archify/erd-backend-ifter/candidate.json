@@ -1,0 +1,1235 @@
+{
+  "schema_version": 1,
+  "diagram_type": "erd",
+  "meta": {
+    "title": "Backend Ifter \u2014 Database Schema",
+    "output": ".archify/erd-backend-ifter/backend-ifter-erd.html"
+  },
+  "entities": [
+    {
+      "id": "users",
+      "label": "users",
+      "tag": "Identity",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "username",
+          "type": "varchar(100)"
+        },
+        {
+          "name": "email",
+          "type": "varchar(255)"
+        },
+        {
+          "name": "password_hash",
+          "type": "text"
+        },
+        {
+          "name": "full_name",
+          "type": "varchar(150)"
+        },
+        {
+          "name": "status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "last_login_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "roles",
+      "label": "roles",
+      "tag": "Identity",
+      "attributes": [
+        {
+          "name": "code",
+          "type": "varchar(50)",
+          "key": "pk"
+        },
+        {
+          "name": "name",
+          "type": "varchar(100)"
+        },
+        {
+          "name": "description",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "user_roles",
+      "label": "user_roles",
+      "tag": "Identity",
+      "attributes": [
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "key": [
+            "pk",
+            "fk"
+          ],
+          "references": "users.id"
+        },
+        {
+          "name": "role_code",
+          "type": "varchar(50)",
+          "key": [
+            "pk",
+            "fk"
+          ],
+          "references": "roles.code"
+        },
+        {
+          "name": "assigned_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "assigned_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        }
+      ]
+    },
+    {
+      "id": "refresh_tokens",
+      "label": "refresh_tokens",
+      "tag": "Identity",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "token_hash",
+          "type": "char(64)"
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "revoked_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "replaced_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "refresh_tokens.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "user_credential_tokens",
+      "label": "user_credential_tokens",
+      "tag": "Identity",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "purpose",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "token_hash",
+          "type": "char(64)"
+        },
+        {
+          "name": "expires_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "used_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "audit_logs",
+      "label": "audit_logs",
+      "tag": "Identity",
+      "sublabel": "append-only",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "actor_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "action",
+          "type": "varchar(100)"
+        },
+        {
+          "name": "entity_type",
+          "type": "varchar(100)"
+        },
+        {
+          "name": "entity_id",
+          "type": "uuid"
+        },
+        {
+          "name": "request_id",
+          "type": "varchar(100)"
+        },
+        {
+          "name": "before_data",
+          "type": "jsonb"
+        },
+        {
+          "name": "after_data",
+          "type": "jsonb"
+        },
+        {
+          "name": "reason",
+          "type": "text"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "academic_years",
+      "label": "academic_years",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "name",
+          "type": "varchar(30)"
+        },
+        {
+          "name": "start_date",
+          "type": "date"
+        },
+        {
+          "name": "end_date",
+          "type": "date"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "terms",
+      "label": "terms",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "academic_year_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "academic_years.id"
+        },
+        {
+          "name": "term_number",
+          "type": "smallint"
+        },
+        {
+          "name": "name",
+          "type": "varchar(30)"
+        },
+        {
+          "name": "start_date",
+          "type": "date"
+        },
+        {
+          "name": "end_date",
+          "type": "date"
+        }
+      ]
+    },
+    {
+      "id": "classes",
+      "label": "classes",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "academic_year_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "academic_years.id"
+        },
+        {
+          "name": "name",
+          "type": "varchar(50)"
+        },
+        {
+          "name": "grade_level",
+          "type": "smallint"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "teachers",
+      "label": "teachers",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "nip",
+          "type": "varchar(30)"
+        },
+        {
+          "name": "full_name",
+          "type": "varchar(150)"
+        },
+        {
+          "name": "status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "students",
+      "label": "students",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "nis",
+          "type": "varchar(30)"
+        },
+        {
+          "name": "full_name",
+          "type": "varchar(150)"
+        },
+        {
+          "name": "status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "class_enrollments",
+      "label": "class_enrollments",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "student_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "students.id"
+        },
+        {
+          "name": "class_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "classes.id"
+        },
+        {
+          "name": "start_date",
+          "type": "date"
+        },
+        {
+          "name": "end_date",
+          "type": "date"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "homeroom_assignments",
+      "label": "homeroom_assignments",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "teacher_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "teachers.id"
+        },
+        {
+          "name": "class_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "classes.id"
+        },
+        {
+          "name": "start_date",
+          "type": "date"
+        },
+        {
+          "name": "end_date",
+          "type": "date"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "duty_assignments",
+      "label": "duty_assignments",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "teacher_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "teachers.id"
+        },
+        {
+          "name": "weekday",
+          "type": "smallint"
+        },
+        {
+          "name": "start_date",
+          "type": "date"
+        },
+        {
+          "name": "end_date",
+          "type": "date"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "school_settings",
+      "label": "school_settings",
+      "tag": "Master Data",
+      "sublabel": "singleton",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "smallint",
+          "key": "pk"
+        },
+        {
+          "name": "school_name",
+          "type": "varchar(150)"
+        },
+        {
+          "name": "timezone",
+          "type": "varchar(50)"
+        },
+        {
+          "name": "attendance_auto_close_time",
+          "type": "time"
+        },
+        {
+          "name": "updated_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "school_schedules",
+      "label": "school_schedules",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "weekday",
+          "type": "smallint",
+          "key": "pk"
+        },
+        {
+          "name": "start_time",
+          "type": "time"
+        },
+        {
+          "name": "late_tolerance_minutes",
+          "type": "smallint"
+        }
+      ]
+    },
+    {
+      "id": "school_holidays",
+      "label": "school_holidays",
+      "tag": "Master Data",
+      "attributes": [
+        {
+          "name": "holiday_date",
+          "type": "date",
+          "key": "pk"
+        },
+        {
+          "name": "name",
+          "type": "varchar(150)"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "import_jobs",
+      "label": "import_jobs",
+      "tag": "Imports",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "entity_type",
+          "type": "varchar(30)"
+        },
+        {
+          "name": "import_mode",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "original_filename",
+          "type": "varchar(255)"
+        },
+        {
+          "name": "file_sha256",
+          "type": "char(64)"
+        },
+        {
+          "name": "status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "total_rows",
+          "type": "integer"
+        },
+        {
+          "name": "valid_rows",
+          "type": "integer"
+        },
+        {
+          "name": "success_rows",
+          "type": "integer"
+        },
+        {
+          "name": "started_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "confirmed_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "import_row_errors",
+      "label": "import_row_errors",
+      "tag": "Imports",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "key": "pk"
+        },
+        {
+          "name": "import_job_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "import_jobs.id"
+        },
+        {
+          "name": "row_number",
+          "type": "integer"
+        },
+        {
+          "name": "column_name",
+          "type": "varchar(100)"
+        },
+        {
+          "name": "error_code",
+          "type": "varchar(50)"
+        },
+        {
+          "name": "message",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "attendance_records",
+      "label": "attendance_records",
+      "tag": "Attendance",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "student_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "students.id"
+        },
+        {
+          "name": "enrollment_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "class_enrollments.id"
+        },
+        {
+          "name": "attendance_date",
+          "type": "date"
+        },
+        {
+          "name": "status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "check_in_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "notes",
+          "type": "text"
+        },
+        {
+          "name": "source",
+          "type": "varchar(12)"
+        },
+        {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "updated_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "attendance_corrections",
+      "label": "attendance_corrections",
+      "tag": "Attendance",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "attendance_record_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "attendance_records.id"
+        },
+        {
+          "name": "old_status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "new_status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "old_check_in_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "new_check_in_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "reason",
+          "type": "text"
+        },
+        {
+          "name": "corrected_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "corrected_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "attendance_day_closures",
+      "label": "attendance_day_closures",
+      "tag": "Attendance",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "class_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "classes.id"
+        },
+        {
+          "name": "attendance_date",
+          "type": "date"
+        },
+        {
+          "name": "close_type",
+          "type": "varchar(10)"
+        },
+        {
+          "name": "closed_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "closed_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "absent_filled",
+          "type": "integer"
+        }
+      ]
+    },
+    {
+      "id": "discipline_categories",
+      "label": "discipline_categories",
+      "tag": "Discipline",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "code",
+          "type": "varchar(50)"
+        },
+        {
+          "name": "name",
+          "type": "varchar(100)"
+        },
+        {
+          "name": "description",
+          "type": "text"
+        },
+        {
+          "name": "default_points",
+          "type": "integer"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean"
+        },
+        {
+          "name": "auto_on_attendance_status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "created_by",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "discipline_records",
+      "label": "discipline_records",
+      "tag": "Discipline",
+      "sublabel": "append-only (no delete)",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "student_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "students.id"
+        },
+        {
+          "name": "enrollment_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "class_enrollments.id"
+        },
+        {
+          "name": "category_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "discipline_categories.id"
+        },
+        {
+          "name": "attendance_record_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "attendance_records.id"
+        },
+        {
+          "name": "occurred_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "description",
+          "type": "text"
+        },
+        {
+          "name": "points",
+          "type": "integer"
+        },
+        {
+          "name": "status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "updated_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "discipline_followups",
+      "label": "discipline_followups",
+      "tag": "Discipline",
+      "sublabel": "append-only",
+      "attributes": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "key": "pk"
+        },
+        {
+          "name": "discipline_record_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "discipline_records.id"
+        },
+        {
+          "name": "status",
+          "type": "varchar(20)"
+        },
+        {
+          "name": "notes",
+          "type": "text"
+        },
+        {
+          "name": "updated_by_user_id",
+          "type": "uuid",
+          "key": "fk",
+          "references": "users.id"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "id": "r1",
+      "from": "users",
+      "to": "user_roles",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r2",
+      "from": "roles",
+      "to": "user_roles",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r3",
+      "from": "users",
+      "to": "refresh_tokens",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r4",
+      "from": "users",
+      "to": "user_credential_tokens",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r5",
+      "from": "users",
+      "to": "audit_logs",
+      "fromCardinality": "one",
+      "toCardinality": "many",
+      "fromOptional": true
+    },
+    {
+      "id": "r6",
+      "from": "users",
+      "to": "teachers",
+      "fromCardinality": "one",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "r7",
+      "from": "users",
+      "to": "students",
+      "fromCardinality": "one",
+      "toCardinality": "one",
+      "fromOptional": true
+    },
+    {
+      "id": "r8",
+      "from": "academic_years",
+      "to": "terms",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r9",
+      "from": "academic_years",
+      "to": "classes",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r10",
+      "from": "classes",
+      "to": "class_enrollments",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r11",
+      "from": "students",
+      "to": "class_enrollments",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r12",
+      "from": "teachers",
+      "to": "homeroom_assignments",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r13",
+      "from": "classes",
+      "to": "homeroom_assignments",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r14",
+      "from": "teachers",
+      "to": "duty_assignments",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r15",
+      "from": "users",
+      "to": "import_jobs",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r16",
+      "from": "import_jobs",
+      "to": "import_row_errors",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r17",
+      "from": "class_enrollments",
+      "to": "attendance_records",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r18",
+      "from": "students",
+      "to": "attendance_records",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r19",
+      "from": "attendance_records",
+      "to": "attendance_corrections",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r20",
+      "from": "classes",
+      "to": "attendance_day_closures",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r21",
+      "from": "class_enrollments",
+      "to": "discipline_records",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r22",
+      "from": "students",
+      "to": "discipline_records",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r23",
+      "from": "discipline_categories",
+      "to": "discipline_records",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    },
+    {
+      "id": "r24",
+      "from": "attendance_records",
+      "to": "discipline_records",
+      "fromCardinality": "one",
+      "toCardinality": "many",
+      "fromOptional": true,
+      "label": "auto-link (late)"
+    },
+    {
+      "id": "r25",
+      "from": "discipline_records",
+      "to": "discipline_followups",
+      "fromCardinality": "one",
+      "toCardinality": "many"
+    }
+  ]
+}

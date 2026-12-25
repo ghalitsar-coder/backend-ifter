@@ -1,0 +1,111 @@
+{
+  "runId": "wf_b6126226-50c",
+  "workflowName": " integrate-presensi",
+  "scriptPath": "/home/ghalytsar/MyWorks/apps/backend-ifter/.qoder/sessions/d4076a62-120d-405b-bc49-f1cc25f2cfaf/workflows/scripts/integrate-presensi-wf_b6126226-50c.js",
+  "source": "inline",
+  "meta": {
+    "name": " integrate-presensi",
+    "description": "Wire the Go attendance API to the Next.js /presensi screen: backend login + classes endpoints, frontend transport layer, then workspace wiring and gates",
+    "phases": [
+      {
+        "title": "Foundation",
+        "detail": "backend endpoints and frontend transport, in parallel across two repos"
+      },
+      {
+        "title": "Wiring",
+        "detail": "PresensiWorkspace driven by real data + sign-in gate"
+      },
+      {
+        "title": "Gate",
+        "detail": "go check and next typecheck/lint/vitest"
+      }
+    ]
+  },
+  "createdAt": "2026-10-24T05:59:32.161Z",
+  "updatedAt": "2026-10-24T07:18:44.701Z",
+  "status": "completed",
+  "outputPath": "/home/ghalytsar/MyWorks/apps/backend-ifter/.qoder/sessions/d4076a62-120d-405b-bc49-f1cc25f2cfaf/workflows/runs/wf_b6126226-50c/output.json",
+  "agents": [
+    {
+      "index": 1,
+      "label": "backend:auth+classes",
+      "phaseIndex": 1,
+      "phaseTitle": "Foundation",
+      "journalKey": "v2:8b29c2e121d0fb2724a3abe6d747efb945274a354cd4f2e9443b372b878fe88d",
+      "agentId": "aworkflow-subagent-6592a17c8e1364c2",
+      "agentType": "workflow-subagent",
+      "effort": "high",
+      "state": "done",
+      "attempts": 1,
+      "outputPath": "/tmp/qoder-cli-1000/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/tasks/a895f943eec294ee6.output",
+      "transcriptPath": "/home/ghalytsar/.qoder/projects/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/subagents/agent-aworkflow-subagent-6592a17c8e1364c2.jsonl",
+      "attemptTranscriptPaths": [
+        "/home/ghalytsar/.qoder/projects/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/subagents/agent-aworkflow-subagent-6592a17c8e1364c2.jsonl"
+      ],
+      "updatedAt": "2026-10-24T07:18:44.700Z"
+    },
+    {
+      "index": 2,
+      "label": "frontend:transport",
+      "phaseIndex": 1,
+      "phaseTitle": "Foundation",
+      "journalKey": "v2:66af8bb90433c9e1fbd09f0a6d2de747707f30c32368107d18d81c94e0c49813",
+      "agentId": "aworkflow-subagent-60c64d6264c30a8f",
+      "agentType": "workflow-subagent",
+      "effort": "high",
+      "state": "done",
+      "attempts": 1,
+      "outputPath": "/tmp/qoder-cli-1000/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/tasks/a82a31d578459852c.output",
+      "transcriptPath": "/home/ghalytsar/.qoder/projects/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/subagents/agent-aworkflow-subagent-60c64d6264c30a8f.jsonl",
+      "attemptTranscriptPaths": [
+        "/home/ghalytsar/.qoder/projects/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/subagents/agent-aworkflow-subagent-60c64d6264c30a8f.jsonl"
+      ],
+      "updatedAt": "2026-10-24T07:18:44.700Z"
+    },
+    {
+      "index": 3,
+      "label": "frontend:presensi-wiring",
+      "phaseIndex": 2,
+      "phaseTitle": "Wiring",
+      "journalKey": "v2:5fd4d8aff30f632747e263dfe9d2dc3200fa4ad74f6495f7789f1b97fa46785e",
+      "agentId": "aworkflow-subagent-1c2ebc4347c07868",
+      "agentType": "workflow-subagent",
+      "effort": "high",
+      "state": "done",
+      "attempts": 2,
+      "outputPath": "/tmp/qoder-cli-1000/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/tasks/a376071ee665a79db.output",
+      "transcriptPath": "/home/ghalytsar/.qoder/projects/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/subagents/agent-aworkflow-subagent-1c2ebc4347c07868.jsonl",
+      "attemptTranscriptPaths": [
+        "/home/ghalytsar/.qoder/projects/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/subagents/agent-aworkflow-subagent-1c2ebc4347c07868.jsonl"
+      ],
+      "updatedAt": "2026-10-24T07:18:44.700Z"
+    },
+    {
+      "index": 4,
+      "label": "gate:go",
+      "phaseIndex": 3,
+      "phaseTitle": "Gate",
+      "journalKey": "v2:d0b398d02e347bb0b4b7674f9d25a59962cc09ea370033e751ee194edef802b2",
+      "agentId": "aworkflow-subagent-886e8042c68dc478",
+      "agentType": "workflow-subagent",
+      "state": "done",
+      "attempts": 1,
+      "outputPath": "/tmp/qoder-cli-1000/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/tasks/af3056366f9fef61c.output",
+      "transcriptPath": "/home/ghalytsar/.qoder/projects/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/subagents/agent-aworkflow-subagent-886e8042c68dc478.jsonl",
+      "attemptTranscriptPaths": [
+        "/home/ghalytsar/.qoder/projects/-home-ghalytsar-MyWorks-apps-backend-ifter/d4076a62-120d-405b-bc49-f1cc25f2cfaf/subagents/agent-aworkflow-subagent-886e8042c68dc478.jsonl"
+      ],
+      "updatedAt": "2026-10-24T07:18:44.700Z"
+    },
+    {
+      "index": 5,
+      "label": "gate:ts",
+      "phaseIndex": 3,
+      "phaseTitle": "Gate",
+      "journalKey": "v2:a06dafc5d459f990b00ea75c30be4ae3a92d5ef825f6408179d4c6e244fb26c3",
+      "state": "error",
+      "attempts": 1,
+      "updatedAt": "2026-10-24T07:18:44.700Z"
+    }
+  ]
+}

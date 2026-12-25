@@ -38,6 +38,35 @@ func (q *Queries) ActivateMasterAcademicYear(ctx context.Context, arg ActivateMa
 	return i, err
 }
 
+const deactivateMasterClass = `-- name: DeactivateMasterClass :one
+UPDATE classes c
+SET is_active = FALSE, wali_kelas_id = NULL
+FROM academic_years ay
+WHERE c.id = $1 AND ay.id = c.academic_year_id AND ay.school_id = $2 AND NOT ay.is_demo
+  AND c.is_active
+RETURNING c.id, c.academic_year_id, c.wali_kelas_id, c.nama_kelas, c.tingkat, c.is_active, c.created_at
+`
+
+type DeactivateMasterClassParams struct {
+	ID       int64 `json:"id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) DeactivateMasterClass(ctx context.Context, arg DeactivateMasterClassParams) (Class, error) {
+	row := q.db.QueryRow(ctx, deactivateMasterClass, arg.ID, arg.SchoolID)
+	var i Class
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicYearID,
+		&i.WaliKelasID,
+		&i.NamaKelas,
+		&i.Tingkat,
+		&i.IsActive,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const deactivateOtherMasterAcademicYears = `-- name: DeactivateOtherMasterAcademicYears :exec
 UPDATE academic_years SET is_active = FALSE
 WHERE school_id = $1 AND id <> $2 AND is_active
@@ -51,6 +80,89 @@ type DeactivateOtherMasterAcademicYearsParams struct {
 func (q *Queries) DeactivateOtherMasterAcademicYears(ctx context.Context, arg DeactivateOtherMasterAcademicYearsParams) error {
 	_, err := q.db.Exec(ctx, deactivateOtherMasterAcademicYears, arg.SchoolID, arg.ID)
 	return err
+}
+
+const deleteMasterAcademicYear = `-- name: DeleteMasterAcademicYear :one
+DELETE FROM academic_years ay
+WHERE ay.id = $1 AND ay.school_id = $2 AND NOT ay.is_demo AND NOT ay.is_active
+RETURNING id, nama, semester, tgl_mulai, tgl_selesai, is_active, created_at, school_id, is_demo
+`
+
+type DeleteMasterAcademicYearParams struct {
+	ID       int64 `json:"id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) DeleteMasterAcademicYear(ctx context.Context, arg DeleteMasterAcademicYearParams) (AcademicYear, error) {
+	row := q.db.QueryRow(ctx, deleteMasterAcademicYear, arg.ID, arg.SchoolID)
+	var i AcademicYear
+	err := row.Scan(
+		&i.ID,
+		&i.Nama,
+		&i.Semester,
+		&i.TglMulai,
+		&i.TglSelesai,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.SchoolID,
+		&i.IsDemo,
+	)
+	return i, err
+}
+
+const deleteMasterHoliday = `-- name: DeleteMasterHoliday :one
+DELETE FROM holidays h
+USING academic_years ay
+WHERE h.id = $1 AND ay.id = h.academic_year_id AND ay.school_id = $2
+  AND NOT ay.is_demo AND ay.is_active
+RETURNING h.id, h.academic_year_id, h.tanggal, h.keterangan, h.jenis, h.created_at
+`
+
+type DeleteMasterHolidayParams struct {
+	ID       int64 `json:"id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) DeleteMasterHoliday(ctx context.Context, arg DeleteMasterHolidayParams) (Holiday, error) {
+	row := q.db.QueryRow(ctx, deleteMasterHoliday, arg.ID, arg.SchoolID)
+	var i Holiday
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicYearID,
+		&i.Tanggal,
+		&i.Keterangan,
+		&i.Jenis,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const deleteMasterSubjectAssignment = `-- name: DeleteMasterSubjectAssignment :one
+DELETE FROM class_subjects cs
+USING classes c, academic_years ay
+WHERE cs.id = $1
+  AND c.id = cs.class_id AND ay.id = c.academic_year_id
+  AND ay.school_id = $2 AND NOT ay.is_demo AND ay.is_active
+  AND NOT EXISTS (SELECT 1 FROM attendance_sessions se WHERE se.class_subject_id = cs.id)
+RETURNING cs.id, cs.class_id, cs.subject_id, cs.teacher_id, cs.created_at
+`
+
+type DeleteMasterSubjectAssignmentParams struct {
+	ID       int64 `json:"id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) DeleteMasterSubjectAssignment(ctx context.Context, arg DeleteMasterSubjectAssignmentParams) (ClassSubject, error) {
+	row := q.db.QueryRow(ctx, deleteMasterSubjectAssignment, arg.ID, arg.SchoolID)
+	var i ClassSubject
+	err := row.Scan(
+		&i.ID,
+		&i.ClassID,
+		&i.SubjectID,
+		&i.TeacherID,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const insertMasterAcademicYear = `-- name: InsertMasterAcademicYear :one
@@ -100,7 +212,8 @@ func (q *Queries) InsertMasterAcademicYear(ctx context.Context, arg InsertMaster
 const insertMasterClass = `-- name: InsertMasterClass :one
 INSERT INTO classes (academic_year_id, nama_kelas, tingkat)
 SELECT ay.id, $1::varchar, $2::smallint
-FROM academic_years ay WHERE ay.id = $3 AND ay.school_id = $4 AND NOT ay.is_demo
+FROM academic_years ay WHERE ay.id = $3 AND ay.school_id = $4
+  AND NOT ay.is_demo AND ay.is_active
 RETURNING id, academic_year_id, wali_kelas_id, nama_kelas, tingkat, is_active, created_at
 `
 
@@ -134,7 +247,8 @@ func (q *Queries) InsertMasterClass(ctx context.Context, arg InsertMasterClassPa
 const insertMasterHoliday = `-- name: InsertMasterHoliday :one
 INSERT INTO holidays (academic_year_id, tanggal, keterangan, jenis)
 SELECT ay.id, $1::date, $2::varchar, $3::varchar
-FROM academic_years ay WHERE ay.id = $4 AND ay.school_id = $5 AND NOT ay.is_demo
+FROM academic_years ay WHERE ay.id = $4 AND ay.school_id = $5
+  AND NOT ay.is_demo AND ay.is_active
   AND $1 BETWEEN ay.tgl_mulai AND ay.tgl_selesai
 RETURNING id, academic_year_id, tanggal, keterangan, jenis, created_at
 `
@@ -195,7 +309,7 @@ func (q *Queries) InsertMasterSubject(ctx context.Context, arg InsertMasterSubje
 
 const masterAcademicOverview = `-- name: MasterAcademicOverview :one
 SELECT jsonb_build_object(
-    'school', jsonb_build_object('id', sc.id, 'nama', sc.nama, 'jenjang', sc.jenjang),
+    'school', jsonb_build_object('id', sc.id, 'nama', sc.nama, 'jenjang', sc.jenjang, 'time_zone', sc.time_zone),
     'academic_years', COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'id', ay.id, 'nama', ay.nama, 'semester', ay.semester,
         'tgl_mulai', ay.tgl_mulai, 'tgl_selesai', ay.tgl_selesai, 'is_active', ay.is_active
@@ -207,7 +321,9 @@ SELECT jsonb_build_object(
         FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
         LEFT JOIN staff st ON st.id = c.wali_kelas_id LEFT JOIN users u ON u.id = st.user_id
         WHERE ay.school_id = sc.id AND NOT ay.is_demo), '[]'::jsonb),
-    'subjects', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', sb.id, 'kode', sb.kode, 'nama', sb.nama)
+    'subjects', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+        'id', sb.id, 'kode', sb.kode, 'nama', sb.nama,
+        'is_active', sb.is_active, 'is_shared', sb.school_id IS NULL)
         ORDER BY sb.kode, sb.id) FROM subjects sb WHERE sb.school_id = sc.id OR sb.school_id IS NULL), '[]'::jsonb),
     'assignments', COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'id', cs.id, 'class_id', cs.class_id, 'subject_id', cs.subject_id, 'teacher_id', cs.teacher_id
@@ -260,6 +376,30 @@ func (q *Queries) MasterAcademicYearByID(ctx context.Context, arg MasterAcademic
 	return i, err
 }
 
+const masterAcademicYearHasClasses = `-- name: MasterAcademicYearHasClasses :one
+SELECT EXISTS (
+    SELECT 1 FROM classes c WHERE c.academic_year_id = $1 AND c.is_active
+)::boolean
+`
+
+func (q *Queries) MasterAcademicYearHasClasses(ctx context.Context, academicYearID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, masterAcademicYearHasClasses, academicYearID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const masterAssignmentHasSessions = `-- name: MasterAssignmentHasSessions :one
+SELECT EXISTS (SELECT 1 FROM attendance_sessions se WHERE se.class_subject_id = $1)::boolean
+`
+
+func (q *Queries) MasterAssignmentHasSessions(ctx context.Context, classSubjectID *int64) (bool, error) {
+	row := q.db.QueryRow(ctx, masterAssignmentHasSessions, classSubjectID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const masterAssignmentTeacher = `-- name: MasterAssignmentTeacher :one
 SELECT cs.teacher_id FROM class_subjects cs
 JOIN classes c ON c.id = cs.class_id
@@ -281,9 +421,36 @@ func (q *Queries) MasterAssignmentTeacher(ctx context.Context, arg MasterAssignm
 	return teacher_id, err
 }
 
+const masterClassAssignment = `-- name: MasterClassAssignment :one
+SELECT cs.id, cs.class_id, cs.subject_id, cs.teacher_id, cs.created_at FROM class_subjects cs
+JOIN classes c ON c.id = cs.class_id
+JOIN academic_years ay ON ay.id = c.academic_year_id
+WHERE cs.class_id = $1 AND cs.subject_id = $2
+  AND ay.school_id = $3 AND NOT ay.is_demo
+`
+
+type MasterClassAssignmentParams struct {
+	ClassID   int64 `json:"class_id"`
+	SubjectID int64 `json:"subject_id"`
+	SchoolID  int64 `json:"school_id"`
+}
+
+func (q *Queries) MasterClassAssignment(ctx context.Context, arg MasterClassAssignmentParams) (ClassSubject, error) {
+	row := q.db.QueryRow(ctx, masterClassAssignment, arg.ClassID, arg.SubjectID, arg.SchoolID)
+	var i ClassSubject
+	err := row.Scan(
+		&i.ID,
+		&i.ClassID,
+		&i.SubjectID,
+		&i.TeacherID,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const masterClassByID = `-- name: MasterClassByID :one
 SELECT c.id, c.academic_year_id, c.wali_kelas_id, c.nama_kelas, c.tingkat, c.is_active, c.created_at FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
-WHERE c.id = $1 AND ay.school_id = $2 AND NOT ay.is_demo
+WHERE c.id = $1 AND ay.school_id = $2 AND NOT ay.is_demo AND ay.is_active
 `
 
 type MasterClassByIDParams struct {
@@ -306,6 +473,38 @@ func (q *Queries) MasterClassByID(ctx context.Context, arg MasterClassByIDParams
 	return i, err
 }
 
+const masterClassHasActiveStudents = `-- name: MasterClassHasActiveStudents :one
+SELECT EXISTS (
+    SELECT 1 FROM class_enrollments e
+    JOIN students st ON st.id = e.student_id
+    WHERE e.class_id = $1 AND e.status = 'aktif' AND st.is_active
+)::boolean
+`
+
+func (q *Queries) MasterClassHasActiveStudents(ctx context.Context, classID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, masterClassHasActiveStudents, classID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const masterClassHasActivity = `-- name: MasterClassHasActivity :one
+SELECT (
+    EXISTS (SELECT 1 FROM attendance_sessions se WHERE se.class_id = $1)
+    OR EXISTS (SELECT 1 FROM discipline_inspections di WHERE di.class_id = $1)
+    OR EXISTS (SELECT 1 FROM student_attendance_recaps r WHERE r.class_id = $1)
+    OR EXISTS (SELECT 1 FROM student_violations sv WHERE sv.incident_class_id = $1)
+    OR EXISTS (SELECT 1 FROM dispensation_requests dr WHERE dr.class_id = $1)
+)::boolean
+`
+
+func (q *Queries) MasterClassHasActivity(ctx context.Context, classID int64) (bool, error) {
+	row := q.db.QueryRow(ctx, masterClassHasActivity, classID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const masterEligibleTeacher = `-- name: MasterEligibleTeacher :one
 SELECT EXISTS (
     SELECT 1 FROM staff st JOIN users u ON u.id = st.user_id
@@ -324,6 +523,31 @@ func (q *Queries) MasterEligibleTeacher(ctx context.Context, arg MasterEligibleT
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const masterHolidayByID = `-- name: MasterHolidayByID :one
+SELECT h.id, h.academic_year_id, h.tanggal, h.keterangan, h.jenis, h.created_at FROM holidays h
+JOIN academic_years ay ON ay.id = h.academic_year_id
+WHERE h.id = $1 AND ay.school_id = $2 AND NOT ay.is_demo
+`
+
+type MasterHolidayByIDParams struct {
+	ID       int64 `json:"id"`
+	SchoolID int64 `json:"school_id"`
+}
+
+func (q *Queries) MasterHolidayByID(ctx context.Context, arg MasterHolidayByIDParams) (Holiday, error) {
+	row := q.db.QueryRow(ctx, masterHolidayByID, arg.ID, arg.SchoolID)
+	var i Holiday
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicYearID,
+		&i.Tanggal,
+		&i.Keterangan,
+		&i.Jenis,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const masterStaffRecapMonthLocked = `-- name: MasterStaffRecapMonthLocked :one
@@ -348,10 +572,35 @@ func (q *Queries) MasterStaffRecapMonthLocked(ctx context.Context, arg MasterSta
 	return column_1, err
 }
 
+const masterSubjectInSchool = `-- name: MasterSubjectInSchool :one
+SELECT sb.id, sb.kode, sb.nama, sb.is_active, sb.created_at, sb.school_id FROM subjects sb
+WHERE sb.id = $1 AND (sb.school_id = $2 OR sb.school_id IS NULL)
+`
+
+type MasterSubjectInSchoolParams struct {
+	ID       int64  `json:"id"`
+	SchoolID *int64 `json:"school_id"`
+}
+
+func (q *Queries) MasterSubjectInSchool(ctx context.Context, arg MasterSubjectInSchoolParams) (Subject, error) {
+	row := q.db.QueryRow(ctx, masterSubjectInSchool, arg.ID, arg.SchoolID)
+	var i Subject
+	err := row.Scan(
+		&i.ID,
+		&i.Kode,
+		&i.Nama,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.SchoolID,
+	)
+	return i, err
+}
+
 const setMasterClassHomeroom = `-- name: SetMasterClassHomeroom :one
 UPDATE classes c SET wali_kelas_id = $1
 FROM academic_years ay
-WHERE c.id = $2 AND ay.id = c.academic_year_id AND ay.school_id = $3 AND NOT ay.is_demo
+WHERE c.id = $2 AND ay.id = c.academic_year_id AND ay.school_id = $3
+  AND NOT ay.is_demo AND ay.is_active
 RETURNING c.id, c.academic_year_id, c.wali_kelas_id, c.nama_kelas, c.tingkat, c.is_active, c.created_at
 `
 
@@ -376,12 +625,207 @@ func (q *Queries) SetMasterClassHomeroom(ctx context.Context, arg SetMasterClass
 	return i, err
 }
 
+const updateMasterAcademicYear = `-- name: UpdateMasterAcademicYear :one
+UPDATE academic_years ay
+SET nama = $1, semester = $2,
+    tgl_mulai = $3::date, tgl_selesai = $4::date
+WHERE ay.id = $5 AND ay.school_id = $6 AND NOT ay.is_demo
+  AND NOT EXISTS (
+      SELECT 1 FROM academic_years other
+      WHERE other.school_id = $6 AND NOT other.is_demo AND other.id <> ay.id
+        AND other.tgl_mulai <= $4 AND other.tgl_selesai >= $3
+  )
+RETURNING id, nama, semester, tgl_mulai, tgl_selesai, is_active, created_at, school_id, is_demo
+`
+
+type UpdateMasterAcademicYearParams struct {
+	Nama       string    `json:"nama"`
+	Semester   string    `json:"semester"`
+	TglMulai   time.Time `json:"tgl_mulai"`
+	TglSelesai time.Time `json:"tgl_selesai"`
+	ID         int64     `json:"id"`
+	SchoolID   int64     `json:"school_id"`
+}
+
+func (q *Queries) UpdateMasterAcademicYear(ctx context.Context, arg UpdateMasterAcademicYearParams) (AcademicYear, error) {
+	row := q.db.QueryRow(ctx, updateMasterAcademicYear,
+		arg.Nama,
+		arg.Semester,
+		arg.TglMulai,
+		arg.TglSelesai,
+		arg.ID,
+		arg.SchoolID,
+	)
+	var i AcademicYear
+	err := row.Scan(
+		&i.ID,
+		&i.Nama,
+		&i.Semester,
+		&i.TglMulai,
+		&i.TglSelesai,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.SchoolID,
+		&i.IsDemo,
+	)
+	return i, err
+}
+
+const updateMasterClass = `-- name: UpdateMasterClass :one
+UPDATE classes c
+SET nama_kelas = $1, tingkat = $2
+FROM academic_years ay
+WHERE c.id = $3 AND ay.id = c.academic_year_id AND ay.school_id = $4
+  AND NOT ay.is_demo AND ay.is_active
+  AND c.is_active
+RETURNING c.id, c.academic_year_id, c.wali_kelas_id, c.nama_kelas, c.tingkat, c.is_active, c.created_at
+`
+
+type UpdateMasterClassParams struct {
+	NamaKelas string `json:"nama_kelas"`
+	Tingkat   int16  `json:"tingkat"`
+	ID        int64  `json:"id"`
+	SchoolID  int64  `json:"school_id"`
+}
+
+func (q *Queries) UpdateMasterClass(ctx context.Context, arg UpdateMasterClassParams) (Class, error) {
+	row := q.db.QueryRow(ctx, updateMasterClass,
+		arg.NamaKelas,
+		arg.Tingkat,
+		arg.ID,
+		arg.SchoolID,
+	)
+	var i Class
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicYearID,
+		&i.WaliKelasID,
+		&i.NamaKelas,
+		&i.Tingkat,
+		&i.IsActive,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const updateMasterHoliday = `-- name: UpdateMasterHoliday :one
+UPDATE holidays h
+SET tanggal = $1::date, keterangan = $2, jenis = $3
+FROM academic_years ay
+WHERE h.id = $4 AND ay.id = h.academic_year_id AND ay.school_id = $5
+  AND NOT ay.is_demo AND ay.is_active
+  AND $1 BETWEEN ay.tgl_mulai AND ay.tgl_selesai
+RETURNING h.id, h.academic_year_id, h.tanggal, h.keterangan, h.jenis, h.created_at
+`
+
+type UpdateMasterHolidayParams struct {
+	Tanggal    time.Time `json:"tanggal"`
+	Keterangan string    `json:"keterangan"`
+	Jenis      string    `json:"jenis"`
+	ID         int64     `json:"id"`
+	SchoolID   int64     `json:"school_id"`
+}
+
+func (q *Queries) UpdateMasterHoliday(ctx context.Context, arg UpdateMasterHolidayParams) (Holiday, error) {
+	row := q.db.QueryRow(ctx, updateMasterHoliday,
+		arg.Tanggal,
+		arg.Keterangan,
+		arg.Jenis,
+		arg.ID,
+		arg.SchoolID,
+	)
+	var i Holiday
+	err := row.Scan(
+		&i.ID,
+		&i.AcademicYearID,
+		&i.Tanggal,
+		&i.Keterangan,
+		&i.Jenis,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const updateMasterSchool = `-- name: UpdateMasterSchool :one
+UPDATE schools
+SET nama = $1, jenjang = $2, time_zone = $3
+WHERE id = $4
+RETURNING id, nama, jenjang, time_zone
+`
+
+type UpdateMasterSchoolParams struct {
+	Nama     string `json:"nama"`
+	Jenjang  string `json:"jenjang"`
+	TimeZone string `json:"time_zone"`
+	SchoolID int64  `json:"school_id"`
+}
+
+type UpdateMasterSchoolRow struct {
+	ID       int64  `json:"id"`
+	Nama     string `json:"nama"`
+	Jenjang  string `json:"jenjang"`
+	TimeZone string `json:"time_zone"`
+}
+
+func (q *Queries) UpdateMasterSchool(ctx context.Context, arg UpdateMasterSchoolParams) (UpdateMasterSchoolRow, error) {
+	row := q.db.QueryRow(ctx, updateMasterSchool,
+		arg.Nama,
+		arg.Jenjang,
+		arg.TimeZone,
+		arg.SchoolID,
+	)
+	var i UpdateMasterSchoolRow
+	err := row.Scan(
+		&i.ID,
+		&i.Nama,
+		&i.Jenjang,
+		&i.TimeZone,
+	)
+	return i, err
+}
+
+const updateMasterSubject = `-- name: UpdateMasterSubject :one
+UPDATE subjects sb
+SET kode = $1, nama = $2, is_active = $3
+WHERE sb.id = $4 AND sb.school_id = $5
+RETURNING id, kode, nama, is_active, created_at, school_id
+`
+
+type UpdateMasterSubjectParams struct {
+	Kode     string `json:"kode"`
+	Nama     string `json:"nama"`
+	IsActive bool   `json:"is_active"`
+	ID       int64  `json:"id"`
+	SchoolID *int64 `json:"school_id"`
+}
+
+func (q *Queries) UpdateMasterSubject(ctx context.Context, arg UpdateMasterSubjectParams) (Subject, error) {
+	row := q.db.QueryRow(ctx, updateMasterSubject,
+		arg.Kode,
+		arg.Nama,
+		arg.IsActive,
+		arg.ID,
+		arg.SchoolID,
+	)
+	var i Subject
+	err := row.Scan(
+		&i.ID,
+		&i.Kode,
+		&i.Nama,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.SchoolID,
+	)
+	return i, err
+}
+
 const upsertMasterSubjectAssignment = `-- name: UpsertMasterSubjectAssignment :one
 INSERT INTO class_subjects (class_id, subject_id, teacher_id)
 SELECT c.id, sb.id, $1::bigint
 FROM classes c JOIN academic_years ay ON ay.id = c.academic_year_id
 CROSS JOIN subjects sb
-WHERE c.id = $2 AND ay.school_id = $3 AND NOT ay.is_demo
+WHERE c.id = $2 AND ay.school_id = $3
+  AND NOT ay.is_demo AND ay.is_active
   AND sb.id = $4 AND (sb.school_id = ay.school_id OR sb.school_id IS NULL)
 ON CONFLICT (class_id, subject_id) DO UPDATE SET teacher_id = EXCLUDED.teacher_id
 RETURNING id, class_id, subject_id, teacher_id, created_at

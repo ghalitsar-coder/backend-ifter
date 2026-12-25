@@ -49,6 +49,27 @@ func (q *Queries) ClearStaffAccessRoles(ctx context.Context, userID int64) error
 	return err
 }
 
+const closeSchoolMasterStudentActiveEnrollment = `-- name: CloseSchoolMasterStudentActiveEnrollment :execrows
+UPDATE class_enrollments e
+SET status = 'keluar'
+FROM students st
+WHERE e.student_id = st.id AND e.status = 'aktif'
+  AND st.id = $1 AND st.school_id = $2
+`
+
+type CloseSchoolMasterStudentActiveEnrollmentParams struct {
+	StudentID int64  `json:"student_id"`
+	SchoolID  *int64 `json:"school_id"`
+}
+
+func (q *Queries) CloseSchoolMasterStudentActiveEnrollment(ctx context.Context, arg CloseSchoolMasterStudentActiveEnrollmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeSchoolMasterStudentActiveEnrollment, arg.StudentID, arg.SchoolID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const closeSchoolMasterStudentEnrollment = `-- name: CloseSchoolMasterStudentEnrollment :execrows
 UPDATE class_enrollments e
 SET status = 'pindah'
@@ -145,6 +166,25 @@ func (q *Queries) CreateSchoolMasterStudent(ctx context.Context, arg CreateSchoo
 		arg.JenisKelamin,
 		arg.NoHpOrtu,
 	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const deactivateSchoolMasterStudent = `-- name: DeactivateSchoolMasterStudent :one
+UPDATE students st
+SET is_active = FALSE
+WHERE st.id = $1 AND st.school_id = $2 AND st.is_active
+RETURNING id
+`
+
+type DeactivateSchoolMasterStudentParams struct {
+	StudentID int64  `json:"student_id"`
+	SchoolID  *int64 `json:"school_id"`
+}
+
+func (q *Queries) DeactivateSchoolMasterStudent(ctx context.Context, arg DeactivateSchoolMasterStudentParams) (int64, error) {
+	row := q.db.QueryRow(ctx, deactivateSchoolMasterStudent, arg.StudentID, arg.SchoolID)
 	var id int64
 	err := row.Scan(&id)
 	return id, err
@@ -352,7 +392,7 @@ FROM classes c
 JOIN academic_years ay ON ay.id = c.academic_year_id
 WHERE c.id = $1
   AND ay.school_id = $2
-  AND NOT ay.is_demo AND c.is_active
+  AND NOT ay.is_demo AND ay.is_active AND c.is_active
   AND $3::date BETWEEN ay.tgl_mulai AND ay.tgl_selesai
 FOR NO KEY UPDATE OF c FOR SHARE OF ay
 `
@@ -440,4 +480,69 @@ func (q *Queries) ResetSchoolMasterStaffPassword(ctx context.Context, arg ResetS
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const updateSchoolMasterStaffProfile = `-- name: UpdateSchoolMasterStaffProfile :one
+UPDATE staff st
+SET nama = $1, nip = $2, jabatan = $3, no_hp = $4
+FROM users u
+WHERE st.user_id = u.id AND st.id = $5
+  AND u.school_id = $6 AND u.is_active AND st.is_active
+RETURNING st.id
+`
+
+type UpdateSchoolMasterStaffProfileParams struct {
+	Nama     string  `json:"nama"`
+	Nip      *string `json:"nip"`
+	Jabatan  *string `json:"jabatan"`
+	NoHp     *string `json:"no_hp"`
+	StaffID  int64   `json:"staff_id"`
+	SchoolID int64   `json:"school_id"`
+}
+
+func (q *Queries) UpdateSchoolMasterStaffProfile(ctx context.Context, arg UpdateSchoolMasterStaffProfileParams) (int64, error) {
+	row := q.db.QueryRow(ctx, updateSchoolMasterStaffProfile,
+		arg.Nama,
+		arg.Nip,
+		arg.Jabatan,
+		arg.NoHp,
+		arg.StaffID,
+		arg.SchoolID,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const updateSchoolMasterStudent = `-- name: UpdateSchoolMasterStudent :one
+UPDATE students st
+SET nis = $1, nisn = $2, nama = $3,
+    jenis_kelamin = $4, no_hp_ortu = $5
+WHERE st.id = $6 AND st.school_id = $7 AND st.is_active
+RETURNING id
+`
+
+type UpdateSchoolMasterStudentParams struct {
+	Nis          *string `json:"nis"`
+	Nisn         *string `json:"nisn"`
+	Nama         string  `json:"nama"`
+	JenisKelamin string  `json:"jenis_kelamin"`
+	NoHpOrtu     *string `json:"no_hp_ortu"`
+	StudentID    int64   `json:"student_id"`
+	SchoolID     *int64  `json:"school_id"`
+}
+
+func (q *Queries) UpdateSchoolMasterStudent(ctx context.Context, arg UpdateSchoolMasterStudentParams) (int64, error) {
+	row := q.db.QueryRow(ctx, updateSchoolMasterStudent,
+		arg.Nis,
+		arg.Nisn,
+		arg.Nama,
+		arg.JenisKelamin,
+		arg.NoHpOrtu,
+		arg.StudentID,
+		arg.SchoolID,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }

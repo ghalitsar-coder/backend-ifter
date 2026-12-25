@@ -57,6 +57,21 @@ type EnrollmentInput struct {
 	ExpectedClassID *int64 `json:"expected_class_id"`
 }
 
+type StudentUpdateInput struct {
+	NIS          string  `json:"nis"`
+	NISN         *string `json:"nisn"`
+	Nama         string  `json:"nama"`
+	JenisKelamin string  `json:"jenis_kelamin"`
+	NoHPOrtu     *string `json:"no_hp_ortu"`
+}
+
+type StaffProfileInput struct {
+	Nama    string  `json:"nama"`
+	NIP     *string `json:"nip"`
+	Jabatan *string `json:"jabatan"`
+	NoHP    *string `json:"no_hp"`
+}
+
 type StaffInput struct {
 	Username string   `json:"username"`
 	Password string   `json:"password"`
@@ -83,8 +98,11 @@ type PeopleRepository interface {
 	ListStudents(ctx context.Context, schoolID int64) ([]Student, error)
 	ListStaff(ctx context.Context, schoolID int64) ([]Staff, error)
 	CreateStudent(ctx context.Context, schoolID int64, in StudentInput, date time.Time) (Student, error)
+	UpdateStudent(ctx context.Context, schoolID, studentID int64, in StudentUpdateInput) (Student, error)
+	DeactivateStudent(ctx context.Context, schoolID, studentID int64) (Student, error)
 	ChangeEnrollment(ctx context.Context, schoolID, studentID int64, in EnrollmentInput, date time.Time) (Student, error)
 	CreateStaff(ctx context.Context, schoolID int64, in StaffInput, passwordHash string) (Staff, error)
+	UpdateStaffProfile(ctx context.Context, schoolID, staffID int64, in StaffProfileInput) (Staff, error)
 	ResetStaffPassword(ctx context.Context, schoolID, staffID, expectedAuthVersion int64, passwordHash string) (Staff, error)
 }
 
@@ -126,6 +144,28 @@ func (s *PeopleService) CreateStudent(ctx context.Context, schoolID int64, in St
 	return s.repo.CreateStudent(ctx, schoolID, in, date)
 }
 
+func (s *PeopleService) UpdateStudent(ctx context.Context, schoolID, studentID int64, in StudentUpdateInput) (Student, error) {
+	in.NIS = strings.TrimSpace(in.NIS)
+	in.Nama = strings.TrimSpace(in.Nama)
+	in.JenisKelamin = strings.ToUpper(strings.TrimSpace(in.JenisKelamin))
+	in.NISN = normalizePeopleField(in.NISN)
+	in.NoHPOrtu = normalizePeopleField(in.NoHPOrtu)
+	if schoolID <= 0 || studentID <= 0 ||
+		!validPeopleField(in.NIS, 20) || !validPeopleField(in.Nama, 100) ||
+		!validOptionalPeopleField(in.NISN, 20) || !validOptionalPeopleField(in.NoHPOrtu, 20) ||
+		(in.JenisKelamin != "L" && in.JenisKelamin != "P") {
+		return Student{}, ErrInvalidInput
+	}
+	return s.repo.UpdateStudent(ctx, schoolID, studentID, in)
+}
+
+func (s *PeopleService) DeactivateStudent(ctx context.Context, schoolID, studentID int64) (Student, error) {
+	if schoolID <= 0 || studentID <= 0 {
+		return Student{}, ErrInvalidInput
+	}
+	return s.repo.DeactivateStudent(ctx, schoolID, studentID)
+}
+
 func (s *PeopleService) ChangeEnrollment(ctx context.Context, schoolID, studentID int64, in EnrollmentInput) (Student, error) {
 	date, err := parsePeopleDate(in.TglMasuk)
 	if err != nil || schoolID <= 0 || studentID <= 0 || in.ClassID <= 0 ||
@@ -158,6 +198,19 @@ func (s *PeopleService) CreateStaff(ctx context.Context, schoolID int64, in Staf
 	in.Password = ""
 	in.Roles = roles
 	return s.repo.CreateStaff(ctx, schoolID, in, string(hash))
+}
+
+func (s *PeopleService) UpdateStaffProfile(ctx context.Context, schoolID, staffID int64, in StaffProfileInput) (Staff, error) {
+	in.Nama = strings.TrimSpace(in.Nama)
+	in.NIP = normalizePeopleField(in.NIP)
+	in.Jabatan = normalizePeopleField(in.Jabatan)
+	in.NoHP = normalizePeopleField(in.NoHP)
+	if schoolID <= 0 || staffID <= 0 ||
+		!validPeopleField(in.Nama, 100) || !validOptionalPeopleField(in.NIP, 30) ||
+		!validOptionalPeopleField(in.Jabatan, 50) || !validOptionalPeopleField(in.NoHP, 20) {
+		return Staff{}, ErrInvalidInput
+	}
+	return s.repo.UpdateStaffProfile(ctx, schoolID, staffID, in)
 }
 
 func (s *PeopleService) ResetStaffPassword(ctx context.Context, schoolID, staffID int64, in StaffPasswordResetInput) (Staff, error) {

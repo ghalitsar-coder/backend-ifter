@@ -16,7 +16,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const MaxDocumentBytes = 512 * 1024
+const MaxDocumentBytes = 2 * 1024 * 1024
 
 var (
 	ErrForbidden    = errors.New("dispensation access is forbidden")
@@ -24,7 +24,7 @@ var (
 	ErrInvalidInput = errors.New("invalid dispensation details")
 	ErrInvalidDate  = errors.New("dates must fall within enrollment and the active academic period")
 	ErrInvalidFile  = errors.New("choose a PDF, JPG or PNG document")
-	ErrFileTooLarge = errors.New("document exceeds 512 KiB")
+	ErrFileTooLarge = errors.New("document exceeds 2 MiB")
 	ErrConflict     = errors.New("the request already exists or has a different decision")
 )
 

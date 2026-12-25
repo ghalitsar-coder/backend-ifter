@@ -253,6 +253,18 @@ LEFT JOIN class_enrollments ce ON ce.student_id = s.id AND ce.status = 'aktif'
                 WHERE ec.id = ce.class_id AND ay.school_id = sv.school_id)
 LEFT JOIN classes c ON c.id = ce.class_id
 WHERE sv.school_id = sqlc.arg(school_id)
+  AND (sqlc.narg(teacher_user_id)::bigint IS NULL OR EXISTS (
+      SELECT 1
+      FROM class_enrollments tce
+      JOIN classes tc ON tc.id = tce.class_id
+      JOIN academic_years tay ON tay.id = tc.academic_year_id
+      JOIN staff tw ON tw.id = tc.wali_kelas_id
+      JOIN users tu ON tu.id = tw.user_id AND tu.school_id = sv.school_id
+      WHERE tce.student_id = s.id AND tce.status = 'aktif'
+        AND tay.school_id = sv.school_id AND tay.is_active AND NOT tay.is_demo
+        AND tc.is_active AND tw.is_active AND tu.is_active
+        AND tu.id = sqlc.narg(teacher_user_id)
+  ))
 GROUP BY s.id, s.nis, s.nama, s.no_hp_ortu, c.id, c.nama_kelas
 HAVING COALESCE(SUM(sv.poin), 0) >= sqlc.arg(min_points)::bigint
 ORDER BY total_points DESC, total_incidents DESC, s.nama;
